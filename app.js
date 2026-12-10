@@ -52,7 +52,7 @@ function sanitize(s) {
   if (!s.bus || typeof s.bus !== 'object') s.bus = { favs: [], cache: {}, cacheV: 4 };
   if (!Array.isArray(s.bus.favs)) s.bus.favs = [];
   if (!s.bus.cache) s.bus.cache = {};
-  if (s.bus.cacheV !== 4) { s.bus.cache = {}; s.bus.cacheV = 4; } // 34區預設庫更新：清除舊配對快取
+  if (s.bus.cacheV !== 5) { s.bus.cache = {}; s.bus.cacheV = 5; } // 路線分組更新：清除舊配對快取
   if (!s.pick.layers || typeof s.pick.layers !== 'object') s.pick.layers = { cool: false, cover: true, lift: false, steps: false };
   if (!['dark', 'liberty', 'sat'].includes(s.pick.baseMap)) s.pick.baseMap = 'dark';
   if (!s.weeklyGrab || typeof s.weeklyGrab !== 'object') s.weeklyGrab = { enabled: true, day: 3, time: '21:00', remindMin: 5, fired: {} };
@@ -117,40 +117,42 @@ const MT = rs => ({ fixed: true, routes: rs.map(r => ['MTRB', r]) });
 const AREAS = [
   /* ---- 一、新界西（7 區）---- */
   { name: '荃灣', fp: 'Tsuen wan walker', c: [22.3731, 114.117], region: '新界西', alias: [], groups: [
-      { title: '荃灣站／如心廣場 → 荃景圍／象山／梨木樹', kws: ['荃灣站', '如心廣場'], routes: [['KMB', '39M'], ['KMB', '39A'], ['KMB', '32M'], ['KMB', '36'], ['KMB', '36M']] },
-      { title: '荃灣專線小巴', kws: ['荃灣站', '荃灣西站', '荃灣'], routes: [['GMB', '95', 'NT'], ['GMB', '84', 'NT'], ['GMB', '94', 'NT']] }],
+      { title: '荃灣站 → 荃景圍（荃威／荃灣中心）', kws: ['荃灣站'], keywords: ['荃景圍', '荃威', '荃灣中心', '千里台', '翠豐臺', '荃德'], routes: [['KMB', '39M'], ['KMB', '39A']] },
+      { title: '荃灣站 → 象山邨', kws: ['荃灣站'], keywords: ['象山', '城門谷', '老圍', '二陂圳'], routes: [['KMB', '32M']] },
+      { title: '如心廣場／荃灣站 → 梨木樹／石圍角', kws: ['如心廣場', '荃灣站'], keywords: ['梨木樹', '石圍角', '寧峰苑', '和宜合', '昌榮路'], routes: [['KMB', '36'], ['KMB', '36M']] },
+      { title: '荃灣專線小巴', kws: ['荃灣站', '荃灣西站', '荃灣'], keywords: ['荃灣西', '麗城', '象山', '石圍角', '梨木樹', '老圍'], routes: [['GMB', '95', 'NT'], ['GMB', '84', 'NT'], ['GMB', '94', 'NT']] }],
     guides: [
       C('荃灣站 ↔ 荃灣廣場 ↔ 如心廣場 ↔ 海之戀／映日灣', '全天候有蓋天橋網全平路。', '荃灣站', ['荃灣廣場', '如心廣場', '海之戀', '映日灣']),
       IN('沙咀道／咸田街', '有打斜過馬路，注意交通。'),
       SL('荃景圍（荃威／荃灣中心）、象山邨、梨木樹邨、石圍角高座', '極斜上山黑點，務必搭九巴 39M/39A、32M、36/36M 或小巴 95/84/94 上山。', '荃灣站', ['荃景圍', '象山邨', '梨木樹邨', '石圍角邨'])] },
   { name: '葵涌', fp: 'Kwai chung walker', c: [22.3567, 114.1273], region: '新界西', alias: ['葵芳', '葵興'], groups: [
-      { title: '葵芳站／光輝圍 → 石籬／石蔭／安蔭', kws: ['葵芳站', '光輝圍'], routes: [['KMB', '31M'], ['KMB', '235M']] },
-      { title: '葵興站 → 葵盛西', kws: ['葵興站'], routes: [['KMB', '37'], ['KMB', '37M']] },
-      { title: '往葵涌邨', kws: ['葵芳站', '葵興站'], routes: [['KMB', '44M']] }],
+      { title: '葵芳站／光輝圍 → 石籬／石蔭／安蔭／梨木樹／寧峰苑', kws: ['葵芳站', '光輝圍'], keywords: ['石籬', '石蔭', '安蔭', '梨木樹', '寧峰苑', '大白田', '北葵涌', '石歡', '石榮', '石祥'], routes: [['KMB', '31M'], ['KMB', '235M'], ['KMB', '36']] },
+      { title: '葵興站 → 葵盛西／葵盛東', kws: ['葵興站'], keywords: ['葵盛', '葵盛西', '葵盛東', '葵聯', '高盛臺'], routes: [['KMB', '37'], ['KMB', '37M']] },
+      { title: '往葵涌邨', kws: ['葵芳站', '葵興站'], keywords: ['葵涌邨', '大窩口', '葵馥苑'], routes: [['KMB', '44M']] }],
     guides: [
       C('新都會廣場 ↔ 葵涌廣場 ↔ 葵芳站', '全有蓋天橋；葵興工廈區全平路。', '新都會廣場', ['葵涌廣場', '葵芳站']),
       SL('石籬邨、石蔭邨、安蔭邨、葵盛西邨、葵涌邨高座', '山坡斜路多且多樓梯，建議搭九巴 31M/235M、37/37M、44M。', '葵芳站', ['石籬邨', '石蔭邨', '安蔭邨', '葵盛西邨', '葵涌邨'])] },
   { name: '青衣', fp: 'Tsing yi walker', c: [22.358, 114.108], region: '新界西', alias: [], groups: [
-      { title: '青衣站 → 長宏／長亨', kws: ['青衣站'], routes: [['KMB', '42M'], ['KMB', '248M']] },
-      { title: '青衣專線小巴', kws: ['青衣站', '青衣'], routes: [['GMB', '407', 'NT'], ['GMB', '409', 'NT']] }],
+      { title: '青衣站 → 長宏／長亨／青華苑', kws: ['青衣站'], keywords: ['長宏', '長亨', '亨緻', '亨業', '亨俊', '亨怡', '青華苑', '寮肚'], routes: [['KMB', '42M'], ['KMB', '248M']] },
+      { title: '青衣專線小巴', kws: ['青衣站', '青衣'], keywords: ['長宏', '長亨', '青華', '美景', '長青', '青衣南'], routes: [['GMB', '407', 'NT'], ['GMB', '409', 'NT']] }],
     guides: [
       C('青衣城一期／二期 ↔ 盈翠半島、灝景灣、青衣邨、長安邨', '全有蓋天橋直達。', '青衣城', ['盈翠半島', '灝景灣', '青衣邨', '長安邨']),
       SL('長亨邨、長宏邨、青華苑', '大斜路，建議青衣站轉巴士 42M/248M 或小巴 407/409 上山。', '青衣站', ['長亨邨', '長宏邨', '青華苑']),
       IN('盈翠半島／灝景灣', '需登記身份證及轉客貨 Lift。')] },
   { name: '屯門', fp: 'Tuen mun walker', c: [22.391, 113.977], region: '新界西', alias: [], groups: [
-      { title: '屯門站 → 景峰／大興／黃金海岸（港鐵巴士）', ...MT(['K51', 'K52']) }],
+      { title: '屯門站 → 景峰／大興／黃金海岸（港鐵巴士）', keywords: ['景峰', '大興', '黃金海岸', '富泰', '山景', '掃管笏'], ...MT(['K51', 'K52']) }],
     guides: [
       IN('區內駁腳輕鐵', '平地善用輕鐵 505 / 507 / 614。'),
       C('V City ↔ 屯門市廣場 ↔ 時代廣場', '全有蓋天橋網。', 'V City', ['屯門市廣場', '時代廣場']),
       SL('景峰花園、大興半山屋苑、山景高座', '半山斜路黑點，建議搭輕鐵或港鐵巴士 K51/K52。', '屯門站', ['景峰花園', '大興邨', '山景邨'])] },
   { name: '元朗', fp: 'Yuen long walker', c: [22.4452, 114.035], region: '新界西', alias: [], groups: [
-      { title: '元朗站（港鐵巴士）', ...MT(['K65', 'K66', 'K68']) }],
+      { title: '元朗站（港鐵巴士）', keywords: ['朗屏', '水邊圍', '屏山', '大棠', '十八鄉', '流浮山'], ...MT(['K65', 'K66', 'K68']) }],
     guides: [
       IN('大馬路輕鐵', '元朗大馬路沿線善用輕鐵駁腳。'),
       C('形點 YOHO Mall I & II ↔ 元朗站', '有蓋天橋；元朗大馬路全平地。', '形點', ['元朗站']),
       SL('朗屏／水邊圍周邊低密度村屋', '門牌分散、無 Lift，預留較多步行時間。', '元朗站', ['朗屏邨', '水邊圍邨'])] },
   { name: '天水圍', fp: 'Tin shui wai walker', c: [22.4582, 114.0033], region: '新界西', alias: [], groups: [
-      { title: '天水圍（港鐵巴士）', ...MT(['K73', 'K76']) }],
+      { title: '天水圍（港鐵巴士）', keywords: ['天恒', '天逸', '天晴', '天富', '天悅', '嘉湖'], ...MT(['K73', 'K76']) }],
     guides: [
       IN('區內極密駁腳神器', '善用輕鐵 705 / 706 循環線及港鐵巴士 K73 / K76。'),
       C('+WOO 嘉湖、天盛商場、頌富商場', '全平地大馬路與寬闊單車徑旁行人路，幾乎無大斜路（僅個別天橋上落斜）。', '天水圍站', ['嘉湖山莊', '天盛商場', '頌富商場'])] },
@@ -162,55 +164,55 @@ const AREAS = [
 
   /* ---- 二、新界東及離島（10 區）---- */
   { name: '沙田', fp: 'Sha tin walker', c: [22.3825, 114.188], region: '新界東及離島', alias: [], groups: [
-      { title: '沙田站 → 火炭穗禾苑／周邊', kws: ['沙田站'], routes: [['KMB', '81K'], ['KMB', '88K']] }],
+      { title: '沙田站 → 火炭穗禾苑／周邊', kws: ['沙田站'], keywords: ['穗禾', '火炭', '駿景', '銀禧', '禾輋', '瀝源'], routes: [['KMB', '81K'], ['KMB', '88K']] }],
     guides: [
       C('新城市廣場 ↔ 連城廣場 ↔ 偉華中心／沙田中心／瀝源邨', '全冷氣天橋網，全港最舒服步兵區之一。', '新城市廣場', ['連城廣場', '偉華中心', '沙田中心', '瀝源邨']),
       SL('火炭穗禾苑（極斜）、禾輋／瀝源周邊天橋', '火炭穗禾苑極斜，必須搭九巴 81K 上山。', '沙田站', ['穗禾苑', '禾輋邨'])] },
   { name: '大圍', fp: 'Tai wai walker', c: [22.373, 114.1788], region: '新界東及離島', alias: [], groups: [
-      { title: '大圍站 → 隆亨／新翠／美林／美田', kws: ['大圍站', '大圍'], routes: [['KMB', '80K'], ['KMB', '81K'], ['KMB', '88K']] },
-      { title: '大圍站駁腳小巴（往美田／半山）', kws: ['大圍站'], routes: [['GMB', '63K', 'NT']] }],
+      { title: '大圍站 → 隆亨／新翠／美林／美田', kws: ['大圍站', '大圍'], keywords: ['隆亨', '新翠', '美林', '美田', '顯徑', '世界花園'], routes: [['KMB', '80K'], ['KMB', '81K'], ['KMB', '88K']] },
+      { title: '大圍站駁腳小巴（往美田／半山）', kws: ['大圍站'], keywords: ['美田', '美松', '香粉寮', '銅鑼灣山'], routes: [['GMB', '63K', 'NT']] }],
     guides: [
       C('圍方 The Wai ↔ 大圍站 ↔ 金禧花園／富嘉花園', '全平地天橋連接。', '大圍站', ['圍方', '金禧花園', '富嘉花園']),
       SL('隆亨邨、新翠邨高處、美林邨／美田邨斜路', '上山斜路多，建議搭九巴 80K/81K/88K 或小巴 63K。', '大圍站', ['隆亨邨', '新翠邨', '美林邨', '美田邨'])] },
   { name: '馬鞍山', fp: 'Ma on shan walker', c: [22.4244, 114.2317], region: '新界東及離島', alias: [], groups: [
-      { title: '馬鞍山 → 耀安／恒安／錦英苑', kws: ['馬鞍山', '馬鞍山市中心'], routes: [['KMB', '87K'], ['KMB', '87D'], ['KMB', '40X']] },
-      { title: '馬鞍山專線小巴', kws: ['馬鞍山', '大學站'], routes: [['GMB', '807A', 'NT'], ['GMB', '808', 'NT']] }],
+      { title: '馬鞍山 → 耀安／恒安／錦英苑', kws: ['馬鞍山', '馬鞍山市中心'], keywords: ['錦英', '耀安', '恒安', '利安', '錦龍', '富寶'], routes: [['KMB', '87K'], ['KMB', '87D'], ['KMB', '40X']] },
+      { title: '馬鞍山專線小巴', kws: ['馬鞍山', '大學站'], keywords: ['錦英', '利安', '迎海', '烏溪沙', '頌安'], routes: [['GMB', '807A', 'NT'], ['GMB', '808', 'NT']] }],
     guides: [
       C('新港城中心 ↔ 馬鞍山廣場 ↔ 海柏花園', '全有蓋冷氣天橋網。', '馬鞍山站', ['新港城中心', '馬鞍山廣場', '海柏花園']),
       SL('耀安／恒安半山、錦英苑（大斜路）', '大斜路，建議搭九巴 87K/87D/40X 或小巴 807A/808。', '馬鞍山站', ['錦英苑', '耀安邨', '恒安邨'])] },
   { name: '馬料水', fp: 'Ma liu shui walker', c: [22.4196, 114.2103], region: '新界東及離島', alias: ['中大', '科學園'], groups: [
-      { title: '大學站 → 科學園', kws: ['大學站'], routes: [['KMB', '272K']] }],
+      { title: '大學站 → 科學園', kws: ['大學站'], keywords: ['科學園', '白石角', '天賦海灣', '海日灣', '雲滙'], routes: [['KMB', '272K']] }],
     guides: [
       IN('香港中文大學校巴', '中大校園極斜，務必轉乘中大校巴上山，切忌純步行。'),
       C('香港科學園（一期至三期）', '全平地有蓋連廊。', '大學站', ['香港科學園']),
       SL('香港中文大學山城', '極斜山城，切忌純步行。', '大學站', ['香港中文大學'])] },
   { name: '大埔', fp: 'Tai po walker', c: [22.445, 114.17], region: '新界東及離島', alias: [], groups: [
-      { title: '大埔墟站 → 運頭塘／富亨', kws: ['大埔墟站'], routes: [['KMB', '71K'], ['KMB', '71A']] },
-      { title: '大埔墟站（港鐵巴士）', ...MT(['K12', 'K17']) }],
+      { title: '大埔墟站 → 運頭塘／富亨', kws: ['大埔墟站'], keywords: ['運頭塘', '富亨', '德雅苑', '頌雅', '那打素'], routes: [['KMB', '71K'], ['KMB', '71A']] },
+      { title: '大埔墟站（港鐵巴士）', keywords: ['富善', '八號花園', '半山洲', '大埔中心'], ...MT(['K12', 'K17']) }],
     guides: [
       C('大埔超級城、大埔中心一帶', '全平路。', '大埔墟站', ['大埔超級城', '大埔中心']),
       IN('大埔太和路／翠樂街', '有打斜過馬路。'),
       SL('運頭塘高處、德雅苑、半山洲', '斜路黑點，建議搭九巴 71K/71A 或港鐵巴士 K12/K17。', '大埔墟站', ['運頭塘邨', '德雅苑', '半山洲'])] },
   { name: '上水', fp: 'Sheung shui walker', c: [22.5011, 114.1277], region: '新界東及離島', alias: ['粉嶺'], groups: [
-      { title: '上水站 → 天平／太平／粉嶺', kws: ['上水總站', '上水站', '上水'], routes: [['KMB', '70K'], ['KMB', '270A'], ['KMB', '273A']] }],
+      { title: '上水站 → 天平／太平／粉嶺', kws: ['上水總站', '上水站', '上水'], keywords: ['天平', '太平', '清河', '祥龍', '粉嶺', '華明', '雍盛'], routes: [['KMB', '70K'], ['KMB', '270A'], ['KMB', '273A']] }],
     guides: [
       C('上水廣場 ↔ 龍豐廣場 ↔ 新都廣場', '全有蓋天橋網。', '上水站', ['上水廣場', '龍豐廣場', '新都廣場']),
       SL('天平邨、太平邨', '距離偏長，建議搭九巴 70K/270A/273A 節省體力。', '上水站', ['天平邨', '太平邨'])] },
   { name: '將軍澳', fp: 'Tseung kwan o walker', c: [22.3075, 114.26], region: '新界東及離島', alias: ['寶琳', '坑口', '調景嶺'], groups: [
-      { title: '寶琳站 → 翠林／康盛花園', kws: ['寶琳站', '寶林'], routes: [['KMB', '95M'], ['KMB', '98A']] },
-      { title: '將軍澳專線小巴', kws: ['將軍澳站', '寶琳站'], routes: [['GMB', '15M', 'NT']] }],
+      { title: '寶琳站 → 翠林／康盛花園', kws: ['寶琳站', '寶林'], keywords: ['翠林', '康盛', '景明', '寶琳半山'], routes: [['KMB', '95M'], ['KMB', '98A']] },
+      { title: '將軍澳專線小巴', kws: ['將軍澳站', '寶琳站'], keywords: ['翠林', '康盛', '景明', '寶林'], routes: [['GMB', '15M', 'NT']] }],
     guides: [
       C('將軍澳站、坑口、調景嶺、PopCorn', '全平地有蓋天橋網。', '將軍澳站', ['PopCorn', '坑口站', '調景嶺站']),
       IN('寶邑路／唐俊街', '有打斜過馬路。'),
       SL('寶琳半山（翠林邨、康盛花園、景明苑）', '上山斜路黑點，建議搭九巴 95M/98A 或小巴 15M。', '寶琳站', ['翠林邨', '康盛花園', '景明苑'])] },
   { name: '日出康城', fp: 'Lohas park walker', c: [22.2957, 114.2699], region: '新界東及離島', alias: ['康城'], groups: [
-      { title: '康城站 → 將軍澳／工業邨', kws: ['康城站', '日出康城'], routes: [['KMB', '98'], ['KMB', '298E']] },
-      { title: '康城站 → 峻瀅（小巴）', kws: ['康城站', '日出康城'], routes: [['GMB', '113', 'NT']] }],
+      { title: '康城站 → 將軍澳／工業邨', kws: ['康城站', '日出康城'], keywords: ['康城', '領都', '首都', '晉海', 'MALIBU', 'MONTARA', 'MARINI', 'SEA TO SKY', '工業邨'], routes: [['KMB', '98'], ['KMB', '298E']] },
+      { title: '康城站 → 峻瀅（小巴）', kws: ['康城站', '日出康城'], keywords: ['峻瀅', '石角路'], routes: [['GMB', '113', 'NT']] }],
     guides: [
       C('The LOHAS 康城商場 ↔ 港鐵站及各期平台', '無斜路，全有蓋通道直通各期平台（但屋苑範圍極大，行去各期入口遠）。', '康城站', ['The LOHAS', '峻瀅'])] },
   { name: '西貢', fp: 'Sai kung walker', c: [22.3814, 114.2705], region: '新界東及離島', alias: [], groups: [
-      { title: '西貢總站 → 孟公屋／大網仔路', kws: ['西貢'], routes: [['KMB', '92'], ['KMB', '99'], ['KMB', '299X']] },
-      { title: '西貢專線小巴', kws: ['西貢'], routes: [['GMB', '1', 'NT'], ['GMB', '1A', 'NT'], ['GMB', '101M', 'NT']] }],
+      { title: '西貢總站 → 孟公屋／大網仔路', kws: ['西貢'], keywords: ['孟公屋', '大網仔', '白沙灣', '匡湖居', '清水灣'], routes: [['KMB', '92'], ['KMB', '99'], ['KMB', '299X']] },
+      { title: '西貢專線小巴', kws: ['西貢'], keywords: ['孟公屋', '大網仔', '白沙灣', '坑口'], routes: [['GMB', '1', 'NT'], ['GMB', '1A', 'NT'], ['GMB', '101M', 'NT']] }],
     guides: [
       C('西貢市中心海傍廣場、親民街一帶', '全平路。', '西貢市中心', ['西貢海傍廣場', '親民街']),
       SL('孟公屋、大網仔路半山村屋', '半山斜路及村屋分散，建議搭九巴 92/99/299X 或小巴 1/1A/101M。', '西貢市中心', ['孟公屋', '大網仔路'])] },
@@ -222,58 +224,59 @@ const AREAS = [
 
   /* ---- 三、九龍區（10 區）---- */
   { name: '旺角', fp: 'Mongkok walker', c: [22.3193, 114.1694], region: '九龍', alias: ['油麻地', '太子'], groups: [
-      { title: '旺角／油麻地 → 何文田（愛民邨／何文田邨）', kws: ['旺角', '油麻地'], routes: [['KMB', '7B'], ['KMB', '8'], ['KMB', '45']] }],
+      { title: '旺角／油麻地 → 何文田（愛民邨／何文田邨）', kws: ['旺角', '油麻地'], keywords: ['何文田', '愛民', '俊民苑', '窩打老道山', '常盛街', '忠孝街'], routes: [['KMB', '7B'], ['KMB', '8'], ['KMB', '45']] }],
     guides: [
       C('旺角、太子、油麻地', '100% 棋盤式全平地。', '旺角站', []),
       IN('西洋菜南街／山東街', '有打斜過馬路；旺角舊式唐樓多無 Lift 需行樓梯。'),
       SL('何文田山（愛民邨、何文田邨）', '上山斜路，建議搭九巴 7B/8/45。', '旺角站', ['愛民邨', '何文田邨'])] },
   { name: '尖沙咀', fp: 'Tst walker', c: [22.297, 114.1722], region: '九龍', alias: [], groups: [
-      { title: '尖沙咀碼頭 → 紅磡／何文田', kws: ['尖沙咀碼頭', '尖沙咀'], routes: [['KMB', '5'], ['KMB', '8'], ['KMB', '8A'], ['KMB', '28']] }],
+      { title: '尖沙咀碼頭 → 紅磡／何文田', kws: ['尖沙咀碼頭', '尖沙咀'], keywords: ['天文台道', '山林道', '柯士甸', '紅磡', '何文田', '愛民'], routes: [['KMB', '5'], ['KMB', '8'], ['KMB', '8A'], ['KMB', '28']] }],
     guides: [
       C('海港城、K11 MUSEA、The ONE', '全平地冷氣通道。', '尖沙咀站', ['海港城', 'K11 MUSEA', 'The ONE']),
       SL('天文台道、山林道、柯士甸山道', '斜路黑點，留意爬升。', '尖沙咀站', ['天文台道', '山林道'])] },
   { name: '土瓜灣', fp: 'To kwa wan walker', c: [22.3125, 114.1885], region: '九龍', alias: ['紅磡', '黃埔'], groups: [
-      { title: '土瓜灣／紅磡 → 何文田／馬頭圍', kws: ['紅磡', '土瓜灣', '黃埔'], routes: [['KMB', '5C'], ['KMB', '11K'], ['KMB', '21'], ['KMB', '85X']] }],
+      { title: '土瓜灣／紅磡 → 何文田／馬頭圍', kws: ['紅磡', '土瓜灣', '黃埔'], keywords: ['何文田山', '高山道', '樂民', '馬頭圍', '家維', '紅磡邨'], routes: [['KMB', '5C'], ['KMB', '11K'], ['KMB', '21'], ['KMB', '85X']] }],
     guides: [
       C('馬頭圍道、土瓜灣道、黃埔花園', '全平地。', '土瓜灣站', ['黃埔花園', '馬頭圍道']),
       SL('何文田山道、高山道公園周邊斜路', '斜路黑點，建議搭九巴 5C/11K/21/85X。', '土瓜灣站', ['何文田山道', '高山道公園'])] },
   { name: '九龍城', fp: 'Kowloon city walker', c: [22.3282, 114.1912], region: '九龍', alias: ['啟德'], groups: [
-      { title: '九龍城／啟德 → 九龍塘半山', kws: ['九龍城', '啟德'], routes: [['KMB', '1'], ['KMB', '1A'], ['KMB', '11D'], ['KMB', '22M']] }],
+      { title: '九龍城／啟德 → 九龍塘半山', kws: ['九龍城', '啟德'], keywords: ['九龍塘', '喇沙利道', '界限街', '太子道西', '啟德', '晴朗', '德朗'], routes: [['KMB', '1'], ['KMB', '1A'], ['KMB', '11D'], ['KMB', '22M']] }],
     guides: [
       C('九龍城廣場、衙前圍道、啟德 AIRSIDE', '全平地。', '啟德站', ['AIRSIDE', '九龍城廣場']),
       SL('衙前圍道以北（九龍塘半山／喇沙利道斜路）', '上斜黑點，建議搭巴士。', '九龍城廣場', ['喇沙利道'])] },
   { name: '九龍灣', fp: 'Kowloon bay walker', c: [22.3233, 114.2141], region: '九龍', alias: [], groups: [
-      { title: '九龍灣 → 彩福邨／彩德邨／彩盈邨', kws: ['九龍灣站', '九龍灣'], routes: [['KMB', '2X'], ['KMB', '28B'], ['KMB', '13X']] },
-      { title: '九龍灣專線小巴', kws: ['九龍灣站', '九龍灣'], routes: [['GMB', '83M', 'KLN'], ['GMB', '111', 'KLN']] }],
+      { title: '九龍灣 → 彩福邨／彩德邨／彩盈邨', kws: ['九龍灣站', '九龍灣'], keywords: ['彩福', '彩德', '彩盈', '彩霞', '佐敦谷', '牛頭角上'], routes: [['KMB', '2X'], ['KMB', '28B'], ['KMB', '13X']] },
+      { title: '九龍灣專線小巴', kws: ['九龍灣站', '九龍灣'], keywords: ['彩福', '彩德', '彩盈', '麗晶', '坪石'], routes: [['GMB', '83M', 'KLN'], ['GMB', '111', 'KLN']] }],
     guides: [
       C('德福廣場 ↔ 淘大商場 ↔ 九龍灣站', '全有蓋天橋；零碳天地／常悅道工廈全平路。', '九龍灣站', ['德福廣場', '淘大商場', '零碳天地']),
       SL('彩福邨、彩德邨、彩盈邨', '山坡極高，建議搭九巴 2X/28B/13X 或小巴 83M/111。', '九龍灣站', ['彩福邨', '彩德邨', '彩盈邨'])] },
   { name: '觀塘', fp: 'Kwun tong walker', c: [22.312, 114.226], region: '九龍', alias: [], groups: [
-      { title: '觀塘站 → 安泰／安達／寶達', kws: ['觀塘站', '觀塘'], routes: [['KMB', '13M'], ['KMB', '13X'], ['KMB', '213M']] }],
+      { title: '觀塘站 → 安泰／安達／寶達', kws: ['觀塘站', '觀塘'], keywords: ['安達', '安泰', '寶達', '安秀道', '翠屏', '曉麗', '祥和'], routes: [['KMB', '13M'], ['KMB', '13X'], ['KMB', '213M']] }],
     guides: [
       C('APM ↔ 開源道、鴻圖道、巧明街工廈區', '全平路。', 'APM', ['開源道', '鴻圖道', '巧明街']),
       IN('鴻圖道／駿業街', '有打斜過馬路。'),
       SL('安達邨、安泰邨、寶達邨', '極多斜路及接駁天橋，務必搭九巴 13M/13X/213M。', '觀塘站', ['安達邨', '安泰邨', '寶達邨'])] },
   { name: '秀茂坪', fp: 'Sau mau ping walker', c: [22.3204, 114.2321], region: '九龍', alias: ['順天', '順利'], groups: [
-      { title: '秀茂坪／順天／順利駁腳巴士', kws: ['秀茂坪', '順天', '觀塘'], routes: [['KMB', '1A'], ['KMB', '11C'], ['KMB', '13D'], ['KMB', '26'], ['KMB', '27']] }],
+      { title: '秀茂坪／順天／順利駁腳巴士', kws: ['秀茂坪', '順天', '觀塘'], keywords: ['秀茂坪', '順天', '順利', '順安', '順緻', '曉麗', '秀明道'], routes: [['KMB', '1A'], ['KMB', '11C'], ['KMB', '13D'], ['KMB', '26'], ['KMB', '27']] }],
     guides: [
       C('秀茂坪商場', '連接各座有蓋天橋與升降機塔，善用升降機避樓梯。', '秀茂坪商場', ['秀茂坪邨']),
       SL('秀茂坪邨、順天邨、順利邨', '全區山坡斜路，強烈建議搭九巴 1A/11C/13D/26/27。', '秀茂坪商場', ['順天邨', '順利邨'])] },
   { name: '藍田', fp: 'Lam tin walker', c: [22.3067, 114.2333], region: '九龍', alias: [], groups: [
-      { title: '藍田站 → 廣田／德田／興田／平田', kws: ['藍田站', '藍田'], routes: [['KMB', '16M'], ['KMB', '216M']] },
-      { title: '藍田專線小巴', kws: ['藍田站', '藍田'], routes: [['GMB', '63', 'KLN']] }],
+      { title: '藍田站 → 廣田／德田／興田／平田', kws: ['藍田站', '藍田'], keywords: ['廣田', '德田', '興田', '平田', '康田', '康雅', '啟田', '康柏'], routes: [['KMB', '16M'], ['KMB', '216M']] },
+      { title: '藍田專線小巴', kws: ['藍田站', '藍田'], keywords: ['廣田', '德田', '興田', '平田', '碧雲道'], routes: [['GMB', '63', 'KLN']] }],
     guides: [
       C('匯景廣場 ↔ 啟田商場', '有蓋自動扶手電梯及天橋，輕鬆上啟田。', '藍田站', ['匯景廣場', '啟田商場']),
       SL('廣田邨、德田邨、興田邨、平田邨', '半山屋邨多斜路，建議搭九巴 16M/216M 或小巴 63。', '藍田站', ['廣田邨', '德田邨', '興田邨', '平田邨'])] },
   { name: '油塘', fp: 'Yau tong walker', c: [22.2977, 114.2377], region: '九龍', alias: [], groups: [
-      { title: '油塘 → 碧雲道／廣田／高怡', kws: ['油塘'], routes: [['KMB', '14'], ['KMB', '14B'], ['KMB', '214']] },
-      { title: '油塘專線小巴', kws: ['油塘'], routes: [['GMB', '24', 'KLN']] }],
+      { title: '油塘 → 碧雲道／廣田／高怡', kws: ['油塘'], keywords: ['高怡', '高俊', '高翔', '碧雲道', '油麗', '油塘邨', '鯉魚門'], routes: [['KMB', '14'], ['KMB', '14B'], ['KMB', '214']] },
+      { title: '油塘專線小巴', kws: ['油塘'], keywords: ['高怡', '高俊', '碧雲道', '鯉魚門'], routes: [['GMB', '24', 'KLN']] }],
     guides: [
       C('大本型 Domain 商場 ↔ 油塘站', '商場內設有多層升降機塔直達半山，必用神器！', '油塘站', ['大本型']),
       SL('高怡邨、高俊苑、碧雲道半山', '半山斜路，建議搭大本型升降機塔或九巴 14/14B/214、小巴 24。', '油塘站', ['高怡邨', '高俊苑'])] },
   { name: '荔枝角', fp: 'Lai chi kok walker', c: [22.3372, 114.1486], region: '九龍', alias: ['深水埗', '長沙灣'], groups: [
-      { title: '深水埗／長沙灣 → 白田邨／蘇屋邨', kws: ['深水埗', '長沙灣', '荔枝角'], routes: [['KMB', '2D'], ['KMB', '2E'], ['KMB', '2'], ['KMB', '2A']] },
-      { title: '往澤安邨（小巴）', kws: ['深水埗', '長沙灣'], routes: [['GMB', '30A', 'KLN'], ['GMB', '30B', 'KLN']] }],
+      { title: '深水埗 → 白田邨', kws: ['深水埗', '長沙灣'], keywords: ['白田', '石硤尾', '南昌街', '偉智街'], routes: [['KMB', '2D'], ['KMB', '2E']] },
+      { title: '深水埗／長沙灣 → 蘇屋邨／清麗苑', kws: ['深水埗', '長沙灣', '荔枝角'], keywords: ['蘇屋', '保安道', '李鄭屋', '清麗苑', '明愛'], routes: [['KMB', '2'], ['KMB', '2A']] },
+      { title: '往澤安邨（小巴）', kws: ['深水埗', '長沙灣'], keywords: ['澤安', '大窩坪', '畢架山'], routes: [['GMB', '30A', 'KLN'], ['GMB', '30B', 'KLN']] }],
     guides: [
       C('D2 Place、長沙灣廣場、深水埗市中心', '全平地。', '荔枝角站', ['D2 Place', '長沙灣廣場']),
       IN('長順街／長荔街', '有打斜過馬路。'),
@@ -281,45 +284,46 @@ const AREAS = [
 
   /* ---- 四、香港島（7 區）---- */
   { name: '中環', fp: 'Central walker', c: [22.282, 114.158], region: '港島', alias: ['上環', '西營盤'], groups: [
-      { title: '中環／金鐘 → 半山（城巴）', kws: ['中環', '金鐘'], routes: [['CTB', '12'], ['CTB', '12M'], ['CTB', '13'], ['CTB', '23'], ['CTB', '40M']] },
-      { title: '中環專線小巴', kws: ['中環', '金鐘'], routes: [['GMB', '1', 'HKI'], ['GMB', '2', 'HKI'], ['GMB', '3', 'HKI']] }],
+      { title: '中環／金鐘 → 半山（城巴）', kws: ['中環', '金鐘'], keywords: ['羅便臣', '干德道', '堅道', '般咸道', '半山', '蘇豪', '亞畢諾', '麥當勞道', '西營盤', '正街', '東邊街'], routes: [['CTB', '12'], ['CTB', '12M'], ['CTB', '13'], ['CTB', '23'], ['CTB', '40M']] },
+      { title: '中環專線小巴', kws: ['中環', '金鐘'], keywords: ['山頂', '羅便臣', '干德道', '舊山頂道', '麥當勞道', '半山'], routes: [['GMB', '1', 'HKI'], ['GMB', '2', 'HKI'], ['GMB', '3', 'HKI']] }],
     guides: [
       C('IFC ↔ 交易廣場 ↔ 置地廣場 ↔ 恒生總行', '中環全天候天橋網。', 'IFC', ['交易廣場', '置地廣場', '恒生總行']),
       IN('半山扶手梯 & 電車', '10:00 後上半山善用中環至半山自動扶手電梯；平地搭電車（叮叮）。'),
       SL('半山（羅便臣道、干德道、堅道、般咸道）、蘇豪區、西營盤正街／東邊街', '極斜地獄斜路，務必搭城巴 12/12M/13/23/40M、小巴 1/2/3 或扶手梯。', '中環站', ['羅便臣道', '堅道', '西營盤正街'])] },
   { name: '堅尼地城', fp: 'Kennedy town walker', c: [22.2816, 114.1288], region: '港島', alias: ['石塘咀', '香港大學'], groups: [
-      { title: '堅尼地城／香港大學 → 薄扶林道／半山（城巴）', kws: ['堅尼地城', '香港大學', '石塘咀'], routes: [['CTB', '3A'], ['CTB', '23'], ['CTB', '40'], ['CTB', '970']] },
-      { title: '堅尼地城專線小巴', kws: ['堅尼地城', '香港大學'], routes: [['GMB', '12', 'HKI'], ['GMB', '13', 'HKI'], ['GMB', '54', 'HKI']] }],
+      { title: '堅尼地城／香港大學 → 薄扶林道／半山（城巴）', kws: ['堅尼地城', '香港大學', '石塘咀'], keywords: ['蒲飛路', '薄扶林', '香港大學', '般咸道', '寶翠園', '西寶城', '瑪麗醫院'], routes: [['CTB', '3A'], ['CTB', '23'], ['CTB', '40'], ['CTB', '970']] },
+      { title: '堅尼地城專線小巴', kws: ['堅尼地城', '香港大學'], keywords: ['蒲飛路', '觀龍樓', '西環邨', '薄扶林', '港大'], routes: [['GMB', '12', 'HKI'], ['GMB', '13', 'HKI'], ['GMB', '54', 'HKI']] }],
     guides: [
       C('卑路乍街、爹核士街、堅尼地城海旁', '全平地；沿海善用電車（叮叮）。', '堅尼地城站', ['卑路乍街', '爹核士街']),
       SL('蒲飛路、薄扶林道、香港大學半山', '極斜，建議搭城巴 3A/23/40/970、小巴 12/13/54 或善用港大站升降機。', '堅尼地城站', ['蒲飛路', '香港大學'])] },
   { name: '灣仔／銅鑼灣', fp: 'Wan chai cwb walker', c: [22.2788, 114.178], region: '港島', alias: ['灣仔', '銅鑼灣'], groups: [
-      { title: '灣仔／銅鑼灣 → 半山／渣甸山（城巴）', kws: ['灣仔', '銅鑼灣'], routes: [['CTB', '6'], ['CTB', '15'], ['CTB', '11']] },
-      { title: '銅鑼灣／灣仔專線小巴', kws: ['銅鑼灣', '灣仔'], routes: [['GMB', '25', 'HKI'], ['GMB', '28', 'HKI']] }],
+      { title: '灣仔 → 半山／司徒拔道（城巴）', kws: ['灣仔'], keywords: ['堅尼地道', '司徒拔道', '皇后大道東', '合和', '山頂'], routes: [['CTB', '6'], ['CTB', '15']] },
+      { title: '銅鑼灣 → 渣甸山／跑馬地（城巴／小巴）', kws: ['銅鑼灣', '灣仔'], keywords: ['渣甸山', '山光道', '跑馬地', '睦誠道', '白建時道'], routes: [['CTB', '11'], ['GMB', '25', 'HKI'], ['GMB', '28', 'HKI']] }],
     guides: [
       C('軒尼詩道、駱克道、時代廣場、希慎廣場', '一帶全平路；沿海搭電車（叮叮）。', '銅鑼灣站', ['時代廣場', '希慎廣場']),
       SL('堅尼地道、司徒拔道、跑馬地山光道、渣甸山', '上山斜路黑點，建議搭城巴 6/15/11 或小巴 25/28。', '灣仔站', ['堅尼地道', '司徒拔道', '山光道'])] },
   { name: '天后／銅鑼灣東', fp: 'Tin hau cwb walker', c: [22.2827, 114.1918], region: '港島', alias: ['天后', '大坑', '北角'], groups: [
-      { title: '天后／北角 → 大坑勵德邨／寶馬山（城巴）', kws: ['天后', '北角', '銅鑼灣'], routes: [['CTB', '25A'], ['CTB', '81'], ['CTB', '25'], ['CTB', '27'], ['CTB', '85']] },
-      { title: '北角半山專線小巴', kws: ['天后', '北角'], routes: [['GMB', '49M', 'HKI']] }],
+      { title: '天后／銅鑼灣 → 大坑勵德邨（城巴）', kws: ['天后', '銅鑼灣'], keywords: ['勵德邨', '大坑', '浣紗街', '上林', '名門'], routes: [['CTB', '25A'], ['CTB', '81']] },
+      { title: '北角 → 寶馬山／百福道／丹拿山（城巴／小巴）', kws: ['北角', '天后'], keywords: ['寶馬山', '百福道', '丹拿山', '雲景道', '賽西湖', '樹仁'], routes: [['CTB', '25'], ['CTB', '27'], ['CTB', '85'], ['GMB', '49M', 'HKI']] }],
     guides: [
       C('維園周邊、電氣道、清風街', '一帶全平地。', '天后站', ['維多利亞公園', '電氣道']),
       SL('大坑勵德邨、寶馬山、百福道、丹拿山', '半山斜路，建議搭城巴 25A/81、25/27/85 或小巴 49M。', '天后站', ['勵德邨', '寶馬山', '丹拿山'])] },
   { name: '鰂魚涌／太古', fp: 'Quarry bay walker', c: [22.2865, 114.2155], region: '港島', alias: ['鰂魚涌', '太古', '北角太古'], groups: [
-      { title: '鰂魚涌／太古（城巴）', kws: ['太古', '鰂魚涌'], routes: [['CTB', '81'], ['CTB', '82'], ['CTB', '722']] },
-      { title: '鰂魚涌／太古專線小巴', kws: ['太古', '鰂魚涌'], routes: [['GMB', '32', 'HKI'], ['GMB', '33', 'HKI']] }],
+      { title: '鰂魚涌／太古（城巴）', kws: ['太古', '鰂魚涌'], keywords: ['康景', '柏架山', '南豐新邨', '康怡', '康山', '鰂魚涌'], routes: [['CTB', '81'], ['CTB', '82'], ['CTB', '722']] },
+      { title: '鰂魚涌／太古專線小巴', kws: ['太古', '鰂魚涌'], keywords: ['康景', '康怡', '柏架山', '南豐'], routes: [['GMB', '32', 'HKI'], ['GMB', '33', 'HKI']] }],
     guides: [
       C('太古城中心 ↔ 太古坊 ↔ 康怡廣場', '全冷氣室內通道，極少斜路。', '太古城中心', ['太古坊', '康怡廣場']),
       SL('康景花園、柏架山道斜路', '上斜黑點，建議搭小巴 32/33 或城巴。', '太古站', ['康景花園', '柏架山道'])] },
   { name: '柴灣', fp: 'Chai wan walker', c: [22.2647, 114.2368], region: '港島', alias: ['小西灣'], groups: [
-      { title: '柴灣／小西灣（城巴）', kws: ['柴灣', '小西灣'], routes: [['CTB', '81'], ['CTB', '82'], ['CTB', '8P']] },
-      { title: '往興華／峰華（小巴）', kws: ['柴灣站', '柴灣'], routes: [['GMB', '43M', 'HKI'], ['GMB', '47M', 'HKI']] }],
+      { title: '柴灣／小西灣（城巴）', kws: ['柴灣', '小西灣'], keywords: ['小西灣', '藍灣', '富欣', '富景', '環翠', '柴灣道'], routes: [['CTB', '81'], ['CTB', '82'], ['CTB', '8P']] },
+      { title: '往興華／峰華／環翠（小巴）', kws: ['柴灣站', '柴灣'], keywords: ['興華', '峰華', '環翠', '東區醫院', '景翠'], routes: [['GMB', '43M', 'HKI'], ['GMB', '47M', 'HKI']] }],
     guides: [
       C('新翠商場 ↔ 柴灣站', '有蓋天橋；小西灣藍灣廣場一帶全平地。', '柴灣站', ['新翠商場', '藍灣廣場']),
       SL('興華邨、峰華邨、環翠邨', '柴灣半山極斜，建議搭小巴 43M/47M 或城巴 81/82。', '柴灣站', ['興華邨', '峰華邨', '環翠邨'])] },
   { name: '香港仔', fp: 'Aberdeen walker', c: [22.248, 114.153], region: '港島', alias: ['鴨脷洲'], groups: [
-      { title: '香港仔 → 華富／置富／利東（城巴）', kws: ['香港仔'], routes: [['CTB', '7'], ['CTB', '70'], ['CTB', '37A'], ['CTB', '97'], ['CTB', '98']] },
-      { title: '往石排灣（小巴）', kws: ['香港仔'], routes: [['GMB', '4A', 'HKI'], ['GMB', '4C', 'HKI']] }],
+      { title: '香港仔 → 華富／置富（城巴）', kws: ['香港仔'], keywords: ['華富', '置富', '華貴', '田灣', '薄扶林'], routes: [['CTB', '7'], ['CTB', '70'], ['CTB', '37A']] },
+      { title: '香港仔 → 利東邨（城巴）', kws: ['香港仔'], keywords: ['利東', '漁安苑', '鴨脷洲'], routes: [['CTB', '97'], ['CTB', '98']] },
+      { title: '往石排灣（小巴）', kws: ['香港仔'], keywords: ['石排灣', '漁光村', '漁暉苑'], routes: [['GMB', '4A', 'HKI'], ['GMB', '4C', 'HKI']] }],
     guides: [
       C('香港仔海傍道、海怡半島', '平地為主。', '香港仔', ['海怡半島']),
       SL('利東邨（極斜）、石排灣邨、華富邨、置富花園', '上山大斜路，建議搭城巴 7/70/37A、97/98 或小巴 4A/4C。', '香港仔', ['利東邨', '石排灣邨', '華富邨', '置富花園'])] }
@@ -1529,17 +1533,20 @@ function alsParse(j) {
   }
   return out.sort((a, b) => b.score - a.score);
 }
+const hkPrefix = q => /^香港[\s　]/.test(q) ? q : '香港 ' + q;
 async function alsSearch(q, n) {
-  const key = `als|${q}|${n}`, hit = cacheGet(key, 30 * DAY); if (hit) return hit;
-  const tasks = ALS_URLS.map(base => jfetch(`${base}?q=${encodeURIComponent(q)}&n=${n || 8}`, { timeout: 10000, headers: { Accept: 'application/json' } }).then(j => {
+  const qHk = hkPrefix(q.trim());
+  const key = `als2|${qHk}|${n}`, hit = cacheGet(key, 30 * DAY); if (hit) return hit;
+  const tasks = ALS_URLS.map(base => jfetch(`${base}?q=${encodeURIComponent(qHk)}&n=${n || 8}`, { timeout: 10000, headers: { Accept: 'application/json' } }).then(j => {
     const r = alsParse(j); if (!r.length) throw new Error('empty'); return r;
   }));
   const r = await Promise.any(tasks);
   cacheSet(key, r); return r;
 }
 async function landsdSearch(q, limit) {
-  const key = `ld|${q}|${limit || 8}`, hit = cacheGet(key, 30 * DAY); if (hit) return hit;
-  const arr = await jfetch(`https://www.map.gov.hk/gs/api/v1.0.0/locationSearch?q=${encodeURIComponent(q)}`, { timeout: 10000 });
+  const qHk = hkPrefix(q.trim());
+  const key = `ld2|${qHk}|${limit || 8}`, hit = cacheGet(key, 30 * DAY); if (hit) return hit;
+  const arr = await jfetch(`https://www.map.gov.hk/gs/api/v1.0.0/locationSearch?q=${encodeURIComponent(qHk)}`, { timeout: 10000 });
   if (!Array.isArray(arr)) return [];
   const out = [], seen = new Set();
   for (const x of arr) {
@@ -1554,25 +1561,19 @@ async function landsdSearch(q, limit) {
   return out;
 }
 async function nominatimSearch(q, bias, limit) {
-  const key = `nom|${q}|${bias ? bias.join(',') : ''}|${limit || 8}`, hit = cacheGet(key, 30 * DAY); if (hit) return hit;
+  const qHk = hkPrefix(q.trim());
+  const key = `nom2|${qHk}|${limit || 8}`, hit = cacheGet(key, 30 * DAY); if (hit) return hit;
   const parse = arr => (Array.isArray(arr) ? arr : []).map(x => ({ lat: +x.lat, lng: +x.lon, name: x.name || (x.display_name || '').split(',')[0], full: x.display_name || '', en: '', src: 'OSM' }))
     .filter(x => x.lat >= 22.13 && x.lat <= 22.58 && x.lng >= 113.81 && x.lng <= 114.46);
   let res = [];
   try {
-    const u1 = `https://nominatim.openstreetmap.org/search?format=json&countrycodes=hk&limit=${limit || 8}&accept-language=zh-HK&q=${encodeURIComponent(q)}`;
+    const u1 = `https://nominatim.openstreetmap.org/search?format=json&countrycodes=hk&limit=${limit || 8}&accept-language=zh-HK&q=${encodeURIComponent(qHk)}`;
     res = parse(await jfetch(u1, { timeout: 10000 }));
   } catch (_) { }
   if (!res.length) {
     try {
-      const vb = bias ? `${bias[1] - .06},${bias[0] + .06},${bias[1] + .06},${bias[0] - .06}` : '113.81,22.57,114.45,22.14';
-      const u2 = `https://nominatim.openstreetmap.org/search?format=json&countrycodes=hk,cn&viewbox=${vb}&bounded=1&limit=${limit || 8}&accept-language=zh-HK&q=${encodeURIComponent(q)}`;
+      const u2 = `https://nominatim.openstreetmap.org/search?format=json&countrycodes=hk,cn&viewbox=113.81,22.57,114.45,22.14&bounded=1&limit=${limit || 8}&accept-language=zh-HK&q=${encodeURIComponent(qHk)}`;
       res = parse(await jfetch(u2, { timeout: 10000 }));
-    } catch (_) { }
-  }
-  if (!res.length && bias) {
-    try {
-      const u3 = `https://nominatim.openstreetmap.org/search?format=json&countrycodes=hk,cn&viewbox=113.81,22.57,114.45,22.14&bounded=1&limit=${limit || 8}&accept-language=zh-HK&q=${encodeURIComponent(q)}`;
-      res = parse(await jfetch(u3, { timeout: 10000 }));
     } catch (_) { }
   }
   if (res.length) cacheSet(key, res);
@@ -1587,6 +1588,7 @@ async function smartSearch(q, bias, limit) {
   const [ldRes, nomRes] = await Promise.allSettled([landsdSearch(q, n), nominatimSearch(q, bias, n)]);
   const out = [], seen = new Set();
   const push = list => (list || []).forEach(x => {
+    if (x.lat < 22.13 || x.lat > 22.58 || x.lng < 113.81 || x.lng > 114.46) return;
     const k = `${x.name}|${x.lat.toFixed(4)}|${x.lng.toFixed(4)}`;
     if (!seen.has(k)) { seen.add(k); out.push(x); }
   });
@@ -1621,6 +1623,31 @@ async function elevations(pts) {
   if (!Array.isArray(j.elevation) || j.elevation.length !== pts.length) throw new Error('no elevation');
   return j.elevation;
 }
+/* 按目的地實際經緯度及地址判斷所屬戰區 */
+function areaForDest(to) {
+  const txt = `${to.name || ''} ${to.full || ''}`;
+  let byText = null, nearest = null;
+  for (const a of AREAS) {
+    if (!a.c) continue;
+    const d = hv(to, { lat: a.c[0], lng: a.c[1] });
+    if (!nearest || d < nearest.d) nearest = { a, d };
+    const names = [a.name, ...(a.alias || [])];
+    if (d <= 5000 && names.some(n => n.length >= 2 && txt.includes(n))) {
+      if (!byText || d < byText.d) byText = { a, d };
+    }
+  }
+  const pick = byText || nearest;
+  return pick && pick.d <= 8000 ? pick.a : null;
+}
+function matchGroups(a, to) {
+  const hay = `${to.name || ''} ${to.full || ''} ${to.en || ''}`.toUpperCase();
+  const matched = [];
+  a.groups.forEach((g, i) => {
+    const kws = g.keywords || [];
+    if (kws.some(kw => hay.includes(kw.toUpperCase()))) matched.push(i);
+  });
+  return matched;
+}
 async function analyze(from, to) {
   const my = ui.route = { status: 'loading', from, to }; renderRoute();
   try {
@@ -1631,7 +1658,8 @@ async function analyze(from, to) {
     } catch (_) { fallback = true; line = [[from.lat, from.lng], [to.lat, to.lng]]; dist = hv(from, to) * 1.25; }
     let el = null; try { el = await elevations(samplePts(line, 24)); } catch (_) { }
     if (ui.route !== my) return;
-    const res = { status: 'done', from, to, line, dist, fallback, hasEl: !!el };
+    const destArea = areaForDest(to);
+    const res = { status: 'done', from, to, line, dist, fallback, hasEl: !!el, destArea: destArea ? destArea.name : null };
     if (el) {
       res.rise = el[el.length - 1] - el[0]; res.ascent = 0;
       for (let i = 1; i < el.length; i++) if (el[i] > el[i - 1]) res.ascent += el[i] - el[i - 1];
@@ -1640,22 +1668,41 @@ async function analyze(from, to) {
     }
     ui.route = res;
     ui.hl = null; ui.noBus = false;
-    if (res.steep) highlightBus(from, to);
+    let switched = false;
+    if (destArea && S.pick.navArea !== destArea.name) {
+      S.pick.navArea = destArea.name; ui.mapArea = destArea.name; save(); switched = true;
+      toast(`📍 目的地屬於「${destArea.name}」戰區，已自動切換`);
+    }
+    if (res.steep) highlightBus(from, to, destArea);
+    if (switched) render();
     drawRoute(true); renderRoute(); renderBus();
   } catch (e) { ui.route = { status: 'err', msg: errMsg(e, '路線分析失敗，請重試') }; renderRoute(); }
 }
-function highlightBus(from, to) {
-  let best = null;
-  AREAS.forEach(a => { if (!a.c || !a.groups.length) return; const d = hv(from, { lat: a.c[0], lng: a.c[1] }); if (!best || d < best.d) best = { a, d }; });
-  if (!best || best.d > 8000) { ui.noBus = true; return; }
-  const a = best.a;
-  let toks = [to.name, ...(to.full || '').split(',').slice(0, 2)].flatMap(s => String(s).split(/[\s／/()（）,，]+/)).filter(x => x.length >= 2);
-  toks = [...new Set(toks.flatMap(t => [t, t.replace(/(邨|苑|村|花園|大廈|中心|廣場|商場|屋邨)$/, '')]).filter(x => x.length >= 2))];
-  let groups = a.groups.map((g, i) => i).filter(i => toks.some(t => a.groups[i].title.includes(t)));
-  if (!groups.length) groups = a.groups.map((g, i) => i);
-  ui.hl = { area: a.name, groups };
-  if (S.pick.navArea !== a.name) { S.pick.navArea = a.name; save(); render(); }
-  groups.forEach(gi => presetDefs(a, gi).forEach(busQuery));
+function highlightBus(from, to, destArea) {
+  const targetArea = destArea || areaForDest(to);
+  let chosen = null, groups = [];
+  // 1) 優先喺目的地所屬戰區用 keywords 精準匹配
+  if (targetArea && targetArea.groups.length) {
+    groups = matchGroups(targetArea, to);
+    if (groups.length) chosen = targetArea;
+  }
+  // 2) 若無關鍵字吻合，檢查目的地 3.5 公里內鄰近戰區（跨區邊界屋苑如梨木樹／寧峰苑）
+  if (!chosen) {
+    const near = AREAS.filter(a => a.c && a.groups.length && hv(to, { lat: a.c[0], lng: a.c[1] }) <= 3500)
+      .sort((a, b) => hv(to, { lat: a.c[0], lng: a.c[1] }) - hv(to, { lat: b.c[0], lng: b.c[1] }));
+    for (const a of near) {
+      const m = matchGroups(a, to);
+      if (m.length) { chosen = a; groups = m; break; }
+    }
+  }
+  // 3) 若均無特定關鍵字吻合，才回退目的地所屬戰區所有路線
+  if (!chosen) {
+    if (targetArea && targetArea.groups.length) { chosen = targetArea; groups = targetArea.groups.map((_, i) => i); }
+    else { ui.noBus = true; return; }
+  }
+  ui.hl = { area: chosen.name, groups };
+  if (S.pick.navArea !== chosen.name) { S.pick.navArea = chosen.name; ui.mapArea = chosen.name; save(); }
+  groups.forEach(gi => presetDefs(chosen, gi).forEach(busQuery));
 }
 const isHl = (a, gi) => !!(ui.hl && ui.hl.area === a.name && ui.hl.groups.includes(gi));
 function pinHtml() {
@@ -1721,8 +1768,10 @@ function routeHtml() {
     ${ui.hl ? `<div class="mt-2 mb-2 rounded-xl p-2 text-sm font-bold" style="background:#451a03;color:#fbbf24">🚌 救命巴士／小巴（${esc(ui.hl.area)}）— 已置頂並自動刷新實時到站</div><div id="pinBus">${pinHtml()}</div>` : (ui.noBus ? '<div class="mt-2 text-sm text-neutral-400">起點 8 公里內沒有內置駁腳路線，可用「新增站點」自行收藏。</div>' : '')}`;
   else head = `<div class="font-extrabold text-green-400 text-lg">🟢 平路／輕鬆步行</div><div class="big text-2xl">${d} 米 · 約 ${mins} 分鐘</div>
     <div class="text-sm text-neutral-300 mt-1">海拔${r.rise >= 0 ? '升幅' : '落差'} ${Math.abs(Math.round(r.rise))} 米 · 平均坡度 ${r.slope.toFixed(1)}%</div>${csTxt}`;
+  const gpsWarn = r.from && r.from.isEstimate ? `<div class="rounded-xl p-2 mb-2 text-xs font-bold border border-amber-500/70" style="background:rgba(245,158,11,.15);color:#fbbf24">⚠️ 尚未開啟 GPS，目前以戰區中心估算距離，建議先按地圖右側 📍 定位</div>` : '';
   return `<section class="card mb-3" style="border:2px solid ${!r.hasEl ? '#3b82f6' : r.steep ? '#ef4444' : '#22c55e'}">
-    <div class="text-xs text-neutral-400 mb-1">${esc(r.from.name || '起點')} → ${esc(r.to.name || '目的地')}${r.fallback ? '（路由服務暫不可用，顯示直線估算）' : ''}</div>
+    ${gpsWarn}
+    <div class="text-xs text-neutral-400 mb-1">${esc(r.from.name || '起點')} → ${esc(r.to.name || '目的地')}${r.destArea ? `（所屬戰區：${esc(r.destArea)}）` : ''}${r.fallback ? '（路由服務暫不可用，顯示直線估算）' : ''}</div>
     ${head}
     <div class="grid grid-cols-1 gap-2 mt-3"><a class="btn btn-primary" href="${gm}" target="_blank" rel="noopener">🧭 Google Maps 語音步行導航</a>
       ${ui.pos ? '<button class="btn" data-act="routeFromGps">📍 以我現時位置為起點重新分析</button>' : ''}
@@ -1745,7 +1794,7 @@ function updateMapInfo() {
 }
 function posOrCenter() {
   if (ui.pos) return ui.pos;
-  const a = areaOf(curArea()); return a && a.c ? { lat: a.c[0], lng: a.c[1], name: '戰區中心 · ' + a.name } : { lat: 22.3193, lng: 114.1694, name: '旺角' };
+  const a = areaOf(curArea()); return a && a.c ? { lat: a.c[0], lng: a.c[1], name: '戰區中心 · ' + a.name, isEstimate: true } : { lat: 22.3193, lng: 114.1694, name: '旺角', isEstimate: true };
 }
 document.addEventListener('keydown', e => {
   if (e.key !== 'Enter') return;
