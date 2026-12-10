@@ -17,6 +17,7 @@ const TABS = [
 
 const defaults = () => ({
   tab: 'earn',
+  theme: 'dark',
   districts: [...DEFAULT_DISTRICTS],
   platforms: ['foodpanda', 'KeeTa'],
   bus: { favs: [], cache: {}, cacheV: 4 },
@@ -48,6 +49,7 @@ function merge(base, extra) {
   return base;
 }
 function sanitize(s) {
+  if (!['dark', 'light', 'system'].includes(s.theme)) s.theme = 'dark';
   if (!Array.isArray(s.platforms) || !s.platforms.length) s.platforms = ['foodpanda', 'KeeTa'];
   if (!s.bus || typeof s.bus !== 'object') s.bus = { favs: [], cache: {}, cacheV: 4 };
   if (!Array.isArray(s.bus.favs)) s.bus.favs = [];
@@ -67,6 +69,38 @@ function sanitize(s) {
 }
 const save = () => localStorage.setItem(KEY, JSON.stringify(S));
 
+/* ---------- theme ---------- */
+const _mqLight = window.matchMedia ? window.matchMedia('(prefers-color-scheme: light)') : null;
+const isLightTheme = () => S.theme === 'light' || (S.theme === 'system' && !!(_mqLight && _mqLight.matches));
+function applyTheme(syncMap = false) {
+  const light = isLightTheme();
+  document.documentElement.dataset.theme = light ? 'light' : 'dark';
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) meta.content = light ? '#F4F5F7' : '#0a0a0a';
+  const qb = $('#themeQuickBtn');
+  if (qb) {
+    qb.textContent = light ? '🌙' : '☀️';
+    qb.title = light ? '切換至暗黑模式' : '切換至淺色模式';
+    qb.setAttribute('aria-label', qb.title);
+  }
+  if (syncMap) {
+    const targetBase = light ? 'liberty' : 'dark';
+    if (S.pick.baseMap !== targetBase) {
+      S.pick.baseMap = targetBase;
+      save();
+      if (ui.map) applyBaseMap();
+    }
+  } else if (light && S.pick.baseMap === 'dark') {
+    S.pick.baseMap = 'liberty';
+  } else if (!light && S.pick.baseMap === 'liberty') {
+    S.pick.baseMap = 'dark';
+  }
+  if (ui.mapHost) { syncPitchBtn(); syncLayerBtns(); syncMapSideBtns(); }
+}
+if (_mqLight && _mqLight.addEventListener) {
+  _mqLight.addEventListener('change', () => { if (S.theme === 'system') applyTheme(true); });
+}
+
 /* ---------- helpers ---------- */
 const $ = s => document.querySelector(s);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -80,7 +114,7 @@ const todayStr = () => { const d = new Date(); return `${d.getFullYear()}-${pad(
 const pdot = p => `<span class="inline-block w-3 h-3 rounded-full align-middle" style="background:${PCOLOR[p] || '#888'}"></span>`;
 function toast(msg, ms = 3500) {
   const el = document.createElement('div');
-  el.className = 'pointer-events-auto bg-neutral-800 border border-neutral-600 rounded-2xl px-4 py-3 font-bold shadow-xl max-w-sm';
+  el.className = 'pointer-events-auto toast-item rounded-2xl px-4 py-3 font-bold shadow-xl max-w-sm';
   el.textContent = msg; $('#toast').appendChild(el);
   setTimeout(() => el.remove(), ms);
 }
@@ -885,8 +919,14 @@ function renderModal() {
   if (!ui.modal) { m.innerHTML = ''; return; }
   m.innerHTML = `<div class="fixed inset-0 z-50 flex items-end justify-center">
     <div class="fixed inset-0 z-40 bg-black/80" data-act="closeModal" aria-label="關閉設定遮罩"></div>
-    <div class="relative z-50 w-full max-w-xl bg-neutral-900 border-t border-neutral-700 rounded-t-3xl p-4 max-h-[88vh] overflow-y-auto">
+    <div class="modal-sheet relative z-50 w-full max-w-xl bg-neutral-900 border-t border-neutral-700 rounded-t-3xl p-4 max-h-[88vh] overflow-y-auto">
       <div class="flex justify-between items-center mb-3"><b class="text-lg">⚙️ 設定與備份</b><button class="btn btn-sm" data-act="closeModal">✕ 關閉</button></div>
+      <div class="font-bold mb-2">🎨 外觀主題</div>
+      <div class="grid grid-cols-3 gap-2 mb-4">
+        <button class="chip justify-center px-1.5 text-sm ${S.theme === 'dark' ? 'on' : ''}" data-act="setTheme" data-v="dark">🌙 暗黑模式</button>
+        <button class="chip justify-center px-1.5 text-sm ${S.theme === 'light' ? 'on' : ''}" data-act="setTheme" data-v="light">☀️ 淺色模式</button>
+        <button class="chip justify-center px-1.5 text-sm ${S.theme === 'system' ? 'on' : ''}" data-act="setTheme" data-v="system">📱 跟隨系統</button>
+      </div>
       <div class="font-bold mb-2">💾 資料備份（JSON）</div>
       <div class="grid grid-cols-2 gap-2 mb-4"><button class="btn btn-primary" data-act="exportData">⬇ 匯出備份</button><button class="btn" data-act="importData">⬆ 匯入備份</button></div>
       <div class="font-bold mb-2">🏙️ 地區管理</div>
@@ -906,6 +946,19 @@ function renderModal() {
 /* ================= Actions ================= */
 const A = {
   tab: el => { S.tab = el.dataset.id; save(); render(); window.scrollTo(0, 0); },
+  setTheme: el => {
+    const v = el.dataset.v;
+    if (!['dark', 'light', 'system'].includes(v)) return;
+    S.theme = v; save(); applyTheme(true); renderModal();
+    const lbl = { dark: '🌙 暗黑模式', light: '☀️ 淺色模式', system: '📱 跟隨系統' }[v];
+    toast('外觀主題：' + lbl);
+  },
+  toggleTheme: () => {
+    S.theme = isLightTheme() ? 'dark' : 'light';
+    save(); applyTheme(true);
+    if (ui.modal) renderModal();
+    toast(S.theme === 'light' ? '☀️ 已切換至淺色模式' : '🌙 已切換至暗黑模式');
+  },
   openSettings: () => { ui.modal = true; ui.confirmReset = false; renderModal(); },
   closeModal: () => { ui.modal = false; ui.addingDist = false; ui.addingPlat = false; ui.confirmReset = false; renderModal(); },
   pickPlatform: el => { S.pick.platform = el.dataset.v; save(); keepScrollRender(); },
@@ -1104,7 +1157,7 @@ const A = {
   importData: () => $('#importFile').click(),
   resetAll: () => {
     if (!ui.confirmReset) { ui.confirmReset = true; renderModal(); toast('⚠️ 再按一次紅色按鈕即清除全部資料（無法復原）', 5000); return; }
-    localStorage.removeItem(KEY); S = defaults(); ui.modal = false; ui.confirmReset = false; render(); toast('🗑 已清除全部資料');
+    localStorage.removeItem(KEY); S = defaults(); ui.modal = false; ui.confirmReset = false; applyTheme(true); render(); toast('🗑 已清除全部資料');
   }
 };
 function keepScrollRender() { const y = window.scrollY; render(); window.scrollTo(0, y); }
@@ -1138,7 +1191,7 @@ $('#importFile').addEventListener('change', e => {
       const j = JSON.parse(rd.result), d = j.data || j;
       if (typeof d !== 'object' || !('history' in d || 'shifts' in d || 'cod' in d)) throw 0;
       if (!confirm('匯入會覆蓋現有資料，確定？')) return;
-      S = sanitize(merge(defaults(), d)); save(); ui.modal = false; render(); toast('✅ 匯入成功');
+      S = sanitize(merge(defaults(), d)); save(); ui.modal = false; applyTheme(true); render(); toast('✅ 匯入成功');
     } catch (_) { toast('❌ 檔案格式不正確'); }
     e.target.value = '';
   };
@@ -1198,9 +1251,9 @@ const anyLayer = () => Object.keys(LAYERS).some(k => S.pick.layers[k]);
 function buildHost() {
   const el = document.createElement('div');
   el.id = 'mapHost'; el.className = 'relative rounded-2xl overflow-hidden border border-neutral-700 mb-3'; el.style.height = MAP_H;
-  const side = (act, id, txt, t) => `<button id="${id}" class="btn px-0 text-sm" style="width:48px;background:rgba(23,23,23,.92)" data-act="${act}" title="${t}" aria-label="${t}">${txt}</button>`;
-  const lay = Object.entries(LAYERS).map(([k, v]) => `<button id="btnL_${k}" class="btn px-0 flex-1" style="flex-direction:column;gap:0;line-height:1.1;font-size:12px;background:rgba(23,23,23,.92)" data-act="mapLayer" data-k="${k}" title="${v.desc}"><span style="font-size:16px">${v.icon}</span>${v.label}</button>`).join('');
-  el.innerHTML = `<div id="map" style="position:absolute;inset:0;z-index:0;background:#0b132b"></div>
+  const side = (act, id, txt, t) => `<button id="${id}" class="btn px-0 text-sm" data-map-side="1" style="width:48px" data-act="${act}" title="${t}" aria-label="${t}">${txt}</button>`;
+  const lay = Object.entries(LAYERS).map(([k, v]) => `<button id="btnL_${k}" class="btn px-0 flex-1" style="flex-direction:column;gap:0;line-height:1.1;font-size:12px" data-act="mapLayer" data-k="${k}" title="${v.desc}"><span style="font-size:16px">${v.icon}</span>${v.label}</button>`).join('');
+  el.innerHTML = `<div id="map" style="position:absolute;inset:0;z-index:0"></div>
     <div class="absolute flex gap-1" style="z-index:10;left:8px;right:64px;top:calc(8px + env(safe-area-inset-top))">${lay}</div>
     <div class="absolute flex flex-col gap-1.5" style="z-index:10;right:8px;top:calc(8px + env(safe-area-inset-top))">${side('mapFull', 'btnFull', '⛶', '展開／收合全螢幕')}${side('mapPitch', 'btnPitch', '3D', '切換 2D / 3D 視角')}${side('mapLocate', 'btnLocate', '📍', '置中目前位置')}${side('mapArea', 'btnArea', '🎯', '切換至戰區中心')}${side('mapBase', 'btnBase', '🗺️', '循環切換 3D 底圖')}</div>
     <div id="mapMsg" class="absolute text-xs font-bold rounded-lg px-2 py-1 bg-black/80 text-green-300" style="z-index:10;left:8px;top:calc(64px + env(safe-area-inset-top));display:none"></div>
@@ -1213,18 +1266,28 @@ function setMapMsg(t) {
   m.textContent = t; m.style.display = t ? 'block' : 'none';
   clearTimeout(ui.msgT); if (t) ui.msgT = setTimeout(() => { m.style.display = 'none'; }, 6000);
 }
+function syncMapSideBtns() {
+  const light = isLightTheme();
+  document.querySelectorAll('[data-map-side]').forEach(b => {
+    if (b.id === 'btnPitch') return;
+    b.style.background = light ? 'rgba(255,255,255,.94)' : 'rgba(23,23,23,.92)';
+    b.style.color = light ? '#111827' : '#f5f5f5';
+    b.style.borderColor = light ? '#d1d5db' : '#404040';
+  });
+}
 function syncPitchBtn() {
   const b = $('#btnPitch'); if (!b || !ui.map) return;
-  const is3d = ui.map.getPitch() > 10;
+  const is3d = ui.map.getPitch() > 10, light = isLightTheme();
   b.textContent = is3d ? '3D' : '2D';
-  b.style.background = is3d ? '#22c55e' : 'rgba(23,23,23,.92)';
-  b.style.color = is3d ? '#04210f' : '#f5f5f5';
-  b.style.borderColor = is3d ? '#22c55e' : '#404040';
+  b.style.background = is3d ? (light ? '#16a34a' : '#22c55e') : (light ? 'rgba(255,255,255,.94)' : 'rgba(23,23,23,.92)');
+  b.style.color = is3d ? (light ? '#ffffff' : '#04210f') : (light ? '#111827' : '#f5f5f5');
+  b.style.borderColor = is3d ? (light ? '#15803d' : '#22c55e') : (light ? '#d1d5db' : '#404040');
 }
 function syncLayerBtns() {
+  const light = isLightTheme();
   Object.entries(LAYERS).forEach(([k, v]) => {
     const on = S.pick.layers[k], b = $('#btnL_' + k);
-    if (b) { b.style.background = on ? v.color : 'rgba(23,23,23,.92)'; b.style.color = on ? '#111' : '#f5f5f5'; b.style.borderColor = on ? v.color : '#404040'; }
+    if (b) { b.style.background = on ? v.color : (light ? 'rgba(255,255,255,.94)' : 'rgba(23,23,23,.92)'); b.style.color = on ? '#111' : (light ? '#111827' : '#f5f5f5'); b.style.borderColor = on ? v.color : (light ? '#d1d5db' : '#404040'); }
   });
   const sw = { cool: '<i style="display:inline-block;width:14px;height:4px;background:#7dd3fc;vertical-align:middle"></i>', cover: '<i style="display:inline-block;width:14px;height:4px;background:#39ff14;vertical-align:middle"></i>',
     lift: '<i style="display:inline-block;width:10px;height:10px;border-radius:50%;background:#facc15;vertical-align:middle"></i>', steps: '<i style="display:inline-block;width:14px;border-top:3px dashed #ef4444;vertical-align:middle"></i>' };
@@ -1365,7 +1428,7 @@ function mountMap() {
     if (ui.mapArea !== cur) { ui.mapArea = cur; const a = areaOf(cur); if (a && a.c) ui.map.flyTo({ center: [a.c[1], a.c[0]], zoom: 15.5, duration: 700 }); }
   }
   if (ui.gpsResume) { ui.gpsResume = false; startGps(false); }
-  syncPitchBtn(); syncLayerBtns(); updateMapInfo();
+  syncPitchBtn(); syncLayerBtns(); syncMapSideBtns(); updateMapInfo();
 }
 function initMap() {
   if (typeof maplibregl === 'undefined') { $('#map').innerHTML = '<div class="p-4 text-neutral-400 text-sm">3D 地圖元件未載入（首次使用需連線下載 MapLibre GL JS）。</div>'; return; }
@@ -1765,7 +1828,7 @@ function routeHtml() {
   if (!r.hasEl) head = `<div class="font-extrabold text-blue-400">ℹ️ 未能取得海拔資料</div><div class="text-sm text-neutral-300">步行約 ${d} 米（${mins} 分鐘），無法判斷斜度，請自行留意。</div>${csTxt}`;
   else if (r.steep) head = `<div class="font-extrabold text-red-400 text-lg">⛰️ 斜路警告</div><div class="big text-2xl">預計上斜爬升 ${Math.round(r.rise)} 米（建議搭車駁腳）</div>
     <div class="text-sm text-neutral-300 mt-1">步行 ${d} 米（約 ${mins} 分鐘）· 平均坡度 ${r.slope.toFixed(1)}% · 沿途累計上升約 ${Math.round(r.ascent)} 米</div>
-    ${ui.hl ? `<div class="mt-2 mb-2 rounded-xl p-2 text-sm font-bold" style="background:#451a03;color:#fbbf24">🚌 救命巴士／小巴（${esc(ui.hl.area)}）— 已置頂並自動刷新實時到站</div><div id="pinBus">${pinHtml()}</div>` : (ui.noBus ? '<div class="mt-2 text-sm text-neutral-400">起點 8 公里內沒有內置駁腳路線，可用「新增站點」自行收藏。</div>' : '')}`;
+    ${ui.hl ? `<div class="mt-2 mb-2 rounded-xl p-2 text-sm font-bold rescue-banner">🚌 救命巴士／小巴（${esc(ui.hl.area)}）— 已置頂並自動刷新實時到站</div><div id="pinBus">${pinHtml()}</div>` : (ui.noBus ? '<div class="mt-2 text-sm text-neutral-400">起點 8 公里內沒有內置駁腳路線，可用「新增站點」自行收藏。</div>' : '')}`;
   else head = `<div class="font-extrabold text-green-400 text-lg">🟢 平路／輕鬆步行</div><div class="big text-2xl">${d} 米 · 約 ${mins} 分鐘</div>
     <div class="text-sm text-neutral-300 mt-1">海拔${r.rise >= 0 ? '升幅' : '落差'} ${Math.abs(Math.round(r.rise))} 米 · 平均坡度 ${r.slope.toFixed(1)}%</div>${csTxt}`;
   const gpsWarn = r.from && r.from.isEstimate ? `<div class="rounded-xl p-2 mb-2 text-xs font-bold border border-amber-500/70" style="background:rgba(245,158,11,.15);color:#fbbf24">⚠️ 尚未開啟 GPS，目前以戰區中心估算距離，建議先按地圖右側 📍 定位</div>` : '';
@@ -1804,6 +1867,7 @@ document.addEventListener('keydown', e => {
 });
 
 /* ---------- boot ---------- */
+applyTheme(false);
 render();
 setInterval(() => { updateLive(); updateCountdowns(); }, 1000);
 setInterval(checkAlarms, 10000);

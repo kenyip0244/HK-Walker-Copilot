@@ -15,6 +15,9 @@
 <meta name="apple-mobile-web-app-title" content="HK Walker">
 <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css">
 <script src="https://cdn.tailwindcss.com"></script>
+<script>
+(function(){try{var d=JSON.parse(localStorage.getItem('hkwc.v1')||'{}');var t=d.theme||'dark';var light=t==='light'||(t==='system'&&window.matchMedia&&window.matchMedia('(prefers-color-scheme: light)').matches);if(light){document.documentElement.dataset.theme='light';var m=document.querySelector('meta[name="theme-color"]');if(m)m.content='#F4F5F7';}}catch(e){}})();
+</script>
 <style>
   html,body{background:#0a0a0a;color:#f5f5f5;-webkit-tap-highlight-color:transparent;overscroll-behavior:none}
   body{font-family:system-ui,-apple-system,"Noto Sans TC","PingFang HK","Microsoft JhengHei",sans-serif}
@@ -49,13 +52,63 @@
   .maplibregl-ctrl-attrib a{color:#d4d4d4!important}
   .hl{border:2px solid #f59e0b;border-radius:16px;padding:6px;background:rgba(245,158,11,.08);animation:hlpulse 1.4s infinite}
   @keyframes hlpulse{0%,100%{box-shadow:0 0 0 0 rgba(245,158,11,.6)}50%{box-shadow:0 0 0 8px rgba(245,158,11,0)}}
+  .rescue-banner{background:#451a03;color:#fbbf24}
+  .toast-item{background:#262626;border:1px solid #525252;color:#f5f5f5}
+
+  /* 淺色模式（Light Mode）高對比配色 */
+  html[data-theme="light"],html[data-theme="light"] body{background:#F4F5F7;color:#111827}
+  html[data-theme="light"] header{background:rgba(255,255,255,.92)!important;border-color:#e5e7eb!important;color:#111827}
+  html[data-theme="light"] #nav{background:#ffffff!important;border-color:#e5e7eb!important;box-shadow:0 -1px 4px rgba(15,23,42,.06)}
+  html[data-theme="light"] .navbtn{color:#6b7280}
+  html[data-theme="light"] .navbtn.on{color:#15803d}
+  html[data-theme="light"] .card{background:#FFFFFF;border-color:#E5E7EB;box-shadow:0 1px 3px rgba(15,23,42,.06),0 1px 2px rgba(15,23,42,.04)}
+  html[data-theme="light"] .btn{background:#FFFFFF;color:#111827;border-color:#D1D5DB;box-shadow:0 1px 2px rgba(15,23,42,.04)}
+  html[data-theme="light"] .btn-primary{background:#16a34a;color:#ffffff;border-color:#15803d}
+  html[data-theme="light"] .btn-danger{background:#dc2626;color:#ffffff;border-color:#b91c1c}
+  html[data-theme="light"] .btn-warn{background:#f59e0b;color:#111827;border-color:#d97706}
+  html[data-theme="light"] .btn-ghost{background:transparent;border-color:transparent;box-shadow:none;color:#374151}
+  html[data-theme="light"] .inp{background:#F9FAFB;border-color:#D1D5DB;color:#111827}
+  html[data-theme="light"] .inp::placeholder{color:#9CA3AF}
+  html[data-theme="light"] .inp:focus{outline:2px solid #16a34a;border-color:#16a34a}
+  html[data-theme="light"] .chip{background:#F3F4F6;border-color:#D1D5DB;color:#111827}
+  html[data-theme="light"] .chip.on{background:#16a34a;color:#ffffff;border-color:#15803d}
+  html[data-theme="light"] .key{background:#F3F4F6;border-color:#D1D5DB;color:#111827}
+  html[data-theme="light"] .key:active{background:#E5E7EB}
+  html[data-theme="light"] .lbl{color:#4B5563}
+  html[data-theme="light"] .hl{border-color:#d97706;background:rgba(245,158,11,.12)}
+  html[data-theme="light"] .rescue-banner{background:#fef3c7;color:#92400e;border:1px solid #f59e0b}
+  html[data-theme="light"] .toast-item{background:#ffffff;border-color:#d1d5db;color:#111827;box-shadow:0 10px 25px rgba(15,23,42,.14)}
+  html[data-theme="light"] .modal-sheet{background:#FFFFFF!important;border-color:#E5E7EB!important;color:#111827}
+  html[data-theme="light"] .bg-neutral-900{background-color:#F8FAFC!important}
+  html[data-theme="light"] .bg-neutral-950{background-color:#F3F4F6!important}
+  html[data-theme="light"] .bg-neutral-800{background-color:#E5E7EB!important;color:#111827}
+  html[data-theme="light"] .bg-red-950{background-color:#FEF2F2!important}
+  html[data-theme="light"] .border-neutral-800,html[data-theme="light"] .border-neutral-700,html[data-theme="light"] .border-neutral-600{border-color:#D1D5DB!important}
+  html[data-theme="light"] .text-white{color:#111827!important}
+  html[data-theme="light"] .text-neutral-200{color:#111827!important}
+  html[data-theme="light"] .text-neutral-300{color:#374151!important}
+  html[data-theme="light"] .text-neutral-400{color:#4B5563!important}
+  html[data-theme="light"] .text-neutral-500{color:#6B7280!important}
+  html[data-theme="light"] .text-green-400,html[data-theme="light"] .text-green-500,html[data-theme="light"] .text-green-300{color:#15803d!important}
+  html[data-theme="light"] .text-red-400,html[data-theme="light"] .text-red-300{color:#dc2626!important}
+  html[data-theme="light"] .text-amber-400{color:#b45309!important}
+  html[data-theme="light"] .text-blue-400{color:#1d4ed8!important}
+  html[data-theme="light"] .text-pink-400{color:#be185d!important}
+  html[data-theme="light"] #mapMsg{color:#86efac!important}
+  html[data-theme="light"] #mapLegend .text-neutral-300{color:#e5e7eb!important}
+  html[data-theme="light"] .maplibregl-map{background:#e5e7eb}
+  html[data-theme="light"] .maplibregl-ctrl-attrib{background:rgba(255,255,255,.82)!important;color:#374151!important}
+  html[data-theme="light"] .maplibregl-ctrl-attrib a{color:#111827!important}
 </style>
 </head>
 <body>
 <header class="sticky top-0 z-30 bg-black/90 backdrop-blur border-b border-neutral-800">
   <div class="flex items-center justify-between px-4 h-14">
     <div class="font-extrabold text-lg">🚶 HK Walker <span class="text-green-500">Copilot</span></div>
-    <button class="btn btn-ghost btn-sm" data-act="openSettings" aria-label="設定">⚙️ 設定</button>
+    <div class="flex items-center gap-1">
+      <button id="themeQuickBtn" class="btn btn-ghost btn-sm px-2.5 text-lg" data-act="toggleTheme" title="切換淺色／暗黑模式" aria-label="切換淺色或暗黑模式">☀️</button>
+      <button class="btn btn-ghost btn-sm" data-act="openSettings" aria-label="設定">⚙️ 設定</button>
+    </div>
   </div>
 </header>
 <main id="app" class="px-3 pt-3 max-w-xl mx-auto"></main>
