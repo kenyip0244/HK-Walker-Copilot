@@ -1,0 +1,884 @@
+/* HK Walker Copilot - Vanilla JS */
+'use strict';
+const KEY = 'hkwc.v1';
+const _PC = { foodpanda: '#ec4899', KeeTa: '#facc15', Deliveroo: '#06b6d4' };
+const PCOLOR = new Proxy(_PC, { get: (o, k) => { if (typeof k !== 'string') return undefined; if (o[k]) return o[k]; let h = 0; for (const c of k) h = (h * 31 + c.charCodeAt(0)) % 360; return `hsl(${h},70%,60%)`; } });
+const DEFAULT_DISTRICTS = ['荃灣', '青衣', '葵涌', '旺角', '沙田'];
+// 面額（單位：$0.1，避免浮點誤差）
+const DENOMS = [10000, 5000, 1000, 500, 200, 100, 50, 20, 10, 5];
+// 預留第 5 個分頁：伏位雷達（hidden:true = 暫不顯示，日後改 false 即可）
+const TABS = [
+  { id: 'nav', label: '駁腳導航', icon: 'M12 2l9 20-9-5-9 5z' },
+  { id: 'earn', label: '時薪記帳', icon: 'M12 1v22M17 5H9.5a3.5 3.5 0 000 7h5a3.5 3.5 0 010 7H6' },
+  { id: 'cod', label: 'COD 找續', icon: 'M2 6h20v12H2zM12 9a3 3 0 100 6 3 3 0 000-6z' },
+  { id: 'alarm', label: '更份鬧鐘', icon: 'M12 6v6l4 2M12 3a9 9 0 100 18 9 9 0 000-18z' },
+  { id: 'radar', label: '伏位雷達', icon: 'M12 12m-2 0a2 2 0 104 0 2 2 0 10-4 0M12 3a9 9 0 019 9', hidden: true }
+];
+
+const defaults = () => ({
+  tab: 'earn',
+  districts: [...DEFAULT_DISTRICTS],
+  platforms: ['foodpanda', 'KeeTa'],
+  bus: { favs: [], cache: {} },
+  pick: { platform: 'foodpanda', district: DEFAULT_DISTRICTS[0] },
+  session: null, // {start, platform, district, income, orders, fare}
+  history: [],
+  cod: { total: 0, platform: 'foodpanda', limits: { foodpanda: 600, KeeTa: 600 }, log: [] },
+  shifts: [],
+  alarmDefaults: { leaveMin: 30, bookRemind: 5 }
+});
+
+let S = load();
+const ui = { eta: {}, picker: null, owed: '', paid: '', field: 'owed', modal: false, navDistrict: null, showPast: false };
+
+function load() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(KEY));
+    return sanitize(merge(defaults(), raw || {}));
+  } catch (e) { return defaults(); }
+}
+function merge(base, extra) {
+  for (const k in base) {
+    if (extra[k] === undefined || extra[k] === null) continue;
+    if (base[k] && typeof base[k] === 'object' && !Array.isArray(base[k])) base[k] = merge(base[k], extra[k]);
+    else base[k] = extra[k];
+  }
+  for (const k in extra) if (base[k] === undefined) base[k] = extra[k];
+  return base;
+}
+function sanitize(s) {
+  if (!Array.isArray(s.platforms) || !s.platforms.length) s.platforms = ['foodpanda', 'KeeTa'];
+  if (!s.bus || typeof s.bus !== 'object') s.bus = { favs: [], cache: {} };
+  if (!Array.isArray(s.bus.favs)) s.bus.favs = [];
+  if (!s.bus.cache) s.bus.cache = {};
+  if (s.bus.cacheV !== 3) { s.bus.cache = {}; s.bus.cacheV = 3; } // 預設庫更新：清除舊配對快取
+  s.platforms.forEach(p => { if (!(s.cod.limits[p] > 0)) s.cod.limits[p] = 600; });
+  if (!s.platforms.includes(s.pick.platform)) s.pick.platform = s.platforms[0];
+  if (!s.platforms.includes(s.cod.platform)) s.cod.platform = s.platforms[0];
+  return s;
+}
+const save = () => localStorage.setItem(KEY, JSON.stringify(S));
+
+/* ---------- helpers ---------- */
+const $ = s => document.querySelector(s);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+const r2 = n => Math.round(n * 100) / 100;
+const money = n => (n < 0 ? '-' : '') + 'HK$' + Math.abs(r2(n)).toLocaleString('en-HK', { minimumFractionDigits: 0, maximumFractionDigits: 2 });
+const pad = n => String(n).padStart(2, '0');
+const fmtDur = ms => { ms = Math.max(0, ms); const s = Math.floor(ms / 1000); return `${pad(Math.floor(s / 3600))}:${pad(Math.floor(s % 3600 / 60))}:${pad(s % 60)}`; };
+const fmtHrs = h => r2(h).toFixed(1) + 'h';
+const todayStr = () => { const d = new Date(); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
+const pdot = p => `<span class="inline-block w-3 h-3 rounded-full align-middle" style="background:${PCOLOR[p] || '#888'}"></span>`;
+function toast(msg, ms = 3500) {
+  const el = document.createElement('div');
+  el.className = 'pointer-events-auto bg-neutral-800 border border-neutral-600 rounded-2xl px-4 py-3 font-bold shadow-xl max-w-sm';
+  el.textContent = msg; $('#toast').appendChild(el);
+  setTimeout(() => el.remove(), ms);
+}
+function calc(income, orders, fare, ms) {
+  const h = ms / 3600000, net = income - fare;
+  return { h, net, netHr: h > 0 ? net / h : 0, ordHr: h > 0 ? orders / h : 0, perOrder: orders > 0 ? net / orders : 0 };
+}
+
+/* ---------- render core ---------- */
+function render() {
+  $('#nav').innerHTML = TABS.filter(t => !t.hidden).map(t => `
+    <button class="navbtn ${S.tab === t.id ? 'on' : ''}" data-act="tab" data-id="${t.id}">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="${t.icon}"/></svg>${t.label}
+    </button>`).join('');
+  const views = { nav: viewNav, earn: viewEarn, cod: viewCod, alarm: viewAlarm };
+  $('#app').innerHTML = (views[S.tab] || viewEarn)();
+  renderModal();
+  updateLive();
+}
+
+/* ================= 駁腳導航 ================= */
+const API = { kmb: 'https://data.etabus.gov.hk/v1/transport/kmb', ctb: 'https://rt.data.gov.hk/v2/transport/citybus', gmb: 'https://data.etagmb.gov.hk', mtrb: 'https://rt.data.gov.hk/v1/transport/mtr/bus/getSchedule' };
+const CO = { KMB: { name: '九巴', color: '#ef4444' }, CTB: { name: '城巴', color: '#facc15' }, GMB: { name: '專線小巴', color: '#22c55e' }, MTRB: { name: '港鐵巴士', color: '#a855f7' } };
+const GMB_REGION = { NT: '新界', KLN: '九龍', HKI: '港島' };
+const REGIONS = ['新界西', '新界東', '九龍', '港島'];
+/* 預設資料庫：groups = 駁腳路線（kws＝站名關鍵字自動配對 stop_id；GMB 第3項＝地區 NT/KLN/HKI 過濾；
+   港鐵巴士無站名公開 API，直接用去程首站 -U010）；guides = 行路攻略卡（cover 綠卡／slope 紅卡／info 提示） */
+const C = (title, tip, origin, dests) => ({ type: 'cover', title, tip, origin, dests: dests || [] });
+const SL = (title, tip, origin, dests) => ({ type: 'slope', title, tip, origin, dests: dests || [] });
+const IN = (title, tip) => ({ type: 'info', title, tip, dests: [] });
+const MT = rs => ({ fixed: true, routes: rs.map(r => ['MTRB', r]) });
+const AREAS = [
+  /* ---- 新界西 ---- */
+  { name: '荃灣', region: '新界西', alias: [], groups: [
+      { title: '荃灣站／如心廣場 → 荃景圍／象山／梨木樹', kws: ['荃灣站', '如心廣場'], routes: [['KMB', '39M'], ['KMB', '39A'], ['KMB', '32M'], ['KMB', '36'], ['KMB', '36M']] },
+      { title: '荃灣專線小巴', kws: ['荃灣站', '荃灣西站', '荃灣'], routes: [['GMB', '95', 'NT'], ['GMB', '84', 'NT'], ['GMB', '94', 'NT']] }],
+    guides: [
+      C('荃灣站 ↔ 荃灣廣場 ↔ 如心廣場 ↔ 海之戀／映日灣', '全天候有蓋天橋網，全平路。', '荃灣站', ['荃灣廣場', '如心廣場', '海之戀', '映日灣']),
+      IN('沙咀道／咸田街', '有打斜過馬路，注意交通。'),
+      SL('荃景圍（荃威／荃灣中心）、象山邨、梨木樹邨', '斜路黑點，建議搭九巴 39M／39A、32M、36／36M 上山。', '荃灣站', ['荃景圍', '象山邨', '梨木樹邨']),
+      SL('石圍角高座', '極斜，務必搭車上山。', '荃灣站', ['石圍角邨'])] },
+  { name: '葵涌', region: '新界西', alias: ['葵芳', '葵興'], groups: [
+      { title: '葵芳站／光輝圍 → 石籬／石蔭／安蔭', kws: ['葵芳站', '光輝圍'], routes: [['KMB', '31M'], ['KMB', '235M']] },
+      { title: '葵興站 → 葵盛西', kws: ['葵興站'], routes: [['KMB', '37'], ['KMB', '37M']] },
+      { title: '往葵涌邨', kws: ['葵芳站', '葵興站'], routes: [['KMB', '44M']] }],
+    guides: [
+      C('新都會廣場 ↔ 葵涌廣場 ↔ 葵芳站', '全有蓋天橋。', '新都會廣場', ['葵涌廣場', '葵芳站']),
+      C('葵興工廈區', '全平路。', '葵興站', ['葵興工廈']),
+      SL('石籬邨、石蔭邨、安蔭邨、葵盛西邨、葵涌邨高座', '山坡斜路多且多樓梯，建議搭車。', '葵芳站', ['石籬邨', '石蔭邨', '安蔭邨', '葵盛西邨', '葵涌邨'])] },
+  { name: '青衣', region: '新界西', alias: [], groups: [
+      { title: '青衣站 → 長宏／長亨', kws: ['青衣站'], routes: [['KMB', '42M'], ['KMB', '248M']] },
+      { title: '青衣專線小巴', kws: ['青衣站', '青衣'], routes: [['GMB', '407', 'NT'], ['GMB', '409', 'NT']] }],
+    guides: [
+      C('青衣城一期／二期 ↔ 盈翠半島、灝景灣、青衣邨、長安邨', '全有蓋天橋直達。', '青衣城', ['盈翠半島', '灝景灣', '青衣邨', '長安邨']),
+      SL('長亨邨、長宏邨、青華苑', '大斜路，建議青衣站轉巴士上山。', '青衣站', ['長亨邨', '長宏邨', '青華苑']),
+      IN('盈翠半島／灝景灣', '需登記身份證及轉客貨 Lift。')] },
+  { name: '屯門', region: '新界西', alias: [], groups: [
+      { title: '屯門站 → 景峰／大興／黃金海岸（港鐵巴士，去程首站）', ...MT(['K51', 'K52']) }],
+    guides: [
+      IN('區內平地', '善用輕鐵 505、507、614。'),
+      C('V City ↔ 屯門市廣場 ↔ 時代廣場', '全有蓋天橋網。', 'V City', ['屯門市廣場', '時代廣場']),
+      SL('景峰花園／大興半山屋苑', '斜路黑點，建議搭車。', '屯門站', ['景峰花園', '大興邨'])] },
+  { name: '元朗', region: '新界西', alias: [], groups: [
+      { title: '元朗站 → 天水圍／屏山（港鐵巴士，去程首站）', ...MT(['K65', 'K66', 'K68']) }],
+    guides: [
+      C('形點 YOHO Mall I & II ↔ 元朗站', '有蓋天橋；元朗大馬路沿線全平地。', '形點', ['元朗站']),
+      SL('周邊低密度村屋', '門牌分散、無 Lift，需預留較多時間。')] },
+  /* ---- 新界東 ---- */
+  { name: '沙田', region: '新界東', alias: ['大圍'], groups: [
+      { title: '沙田站 → 穗禾苑／隆亨／新翠', kws: ['沙田站'], routes: [['KMB', '81K'], ['KMB', '80K'], ['KMB', '88K']] },
+      { title: '大圍站駁腳小巴', kws: ['大圍站'], routes: [['GMB', '63K', 'NT']] }],
+    guides: [
+      C('新城市廣場 ↔ 連城廣場 ↔ 偉華中心／沙田中心／瀝源邨', '全港最舒服的冷氣天橋網。', '新城市廣場', ['連城廣場', '偉華中心', '沙田中心', '瀝源邨']),
+      SL('火炭穗禾苑', '極斜大斜路，必須搭 81K 上山。', '沙田站', ['穗禾苑']),
+      SL('隆亨／新翠高處', '斜路多，建議搭 80K、88K。', '沙田站', ['隆亨邨', '新翠邨'])] },
+  { name: '將軍澳', region: '新界東', alias: [], groups: [
+      { title: '寶琳站 → 翠林／康盛花園', kws: ['寶琳站'], routes: [['KMB', '95M'], ['KMB', '98A']] },
+      { title: '將軍澳專線小巴', kws: ['將軍澳站', '寶琳站'], routes: [['GMB', '15M', 'NT']] }],
+    guides: [
+      C('將軍澳站、坑口、調景嶺、PopCorn', '全平地有蓋天橋網。', '將軍澳站', ['PopCorn', '坑口站', '調景嶺站']),
+      IN('寶邑路／唐俊街', '有打斜過馬路。'),
+      SL('寶琳半山（翠林邨、康盛花園、景明苑）', '斜路黑點，建議搭車。', '寶琳站', ['翠林邨', '康盛花園', '景明苑'])] },
+  { name: '大埔', region: '新界東', alias: [], groups: [
+      { title: '大埔墟站 → 運頭塘／富亨', kws: ['大埔墟站'], routes: [['KMB', '71K'], ['KMB', '71A']] },
+      { title: '大埔墟站（港鐵巴士，去程首站）', ...MT(['K12', 'K17']) }],
+    guides: [
+      C('大埔超級城、大埔中心一帶', '全平路。', '大埔墟站', ['大埔超級城', '大埔中心']),
+      IN('太和路／翠樂街', '有打斜過馬路。'),
+      SL('運頭塘高處、德雅苑、半山洲', '斜路黑點，建議搭車。', '大埔墟站', ['運頭塘邨', '德雅苑', '半山洲'])] },
+  /* ---- 九龍 ---- */
+  { name: '觀塘', region: '九龍', alias: ['藍田'], groups: [
+      { title: '觀塘站 → 安泰／安達／寶達', kws: ['觀塘站'], routes: [['KMB', '13M'], ['KMB', '13X'], ['KMB', '213M']] },
+      { title: '往秀茂坪', kws: ['觀塘站', '觀塘'], routes: [['KMB', '1A'], ['KMB', '11C']] },
+      { title: '藍田站 → 廣田／德田', kws: ['藍田站'], routes: [['KMB', '16M'], ['KMB', '216M']] },
+      { title: '觀塘專線小巴', kws: ['觀塘站', '藍田站', '觀塘'], routes: [['GMB', '63', 'KLN']] }],
+    guides: [
+      C('APM ↔ 開源道、鴻圖道、巧明街工廈區', '全平路。', 'APM', ['開源道', '鴻圖道', '巧明街']),
+      IN('鴻圖道／駿業街', '有打斜過馬路。'),
+      SL('安達邨、安泰邨、寶達邨、秀茂坪邨、藍田半山屋邨', '極多斜路及接駁天橋，建議搭車。', '觀塘站', ['安達邨', '安泰邨', '寶達邨', '秀茂坪邨'])] },
+  { name: '黃大仙', region: '九龍', alias: ['慈雲山'], groups: [
+      { title: '黃大仙站 → 慈雲山', kws: ['黃大仙站', '黃大仙'], routes: [['KMB', '2F'], ['KMB', '3C'], ['KMB', '3M'], ['GMB', '37M', 'KLN']] },
+      { title: '往竹園北', kws: ['黃大仙站', '鑽石山站'], routes: [['KMB', '11C'], ['KMB', '211']] }],
+    guides: [
+      C('黃大仙中心北館／南館、新蒲崗大有街一帶', '全平路。', '黃大仙站', ['黃大仙中心', '大有街']),
+      SL('慈雲山（慈正／慈樂／慈民邨）', '極斜，建議搭九巴或小巴 37M 上山（小巴 37M 密）。', '黃大仙站', ['慈正邨', '慈樂邨', '慈民邨']),
+      SL('竹園北邨、天馬苑', '長斜路，建議搭車。', '黃大仙站', ['竹園北邨', '天馬苑'])] },
+  { name: '旺角', region: '九龍', alias: ['油麻地', '太子'], groups: [
+      { title: '旺角／油麻地 → 何文田愛民邨／何文田邨', kws: ['旺角', '油麻地'], routes: [['KMB', '7B'], ['KMB', '8'], ['KMB', '45']] }],
+    guides: [
+      C('旺角、太子、油麻地', '100% 棋盤式全平地。', '旺角站', []),
+      IN('西洋菜南街／山東街', '有打斜過馬路。'),
+      SL('何文田山（愛民邨、何文田邨、窩打老道山）', '斜路，建議搭車。', '旺角站', ['愛民邨', '何文田邨']),
+      IN('旺角舊式唐樓', '無 Lift，需行樓梯。')] },
+  { name: '深水埗', region: '九龍', alias: ['長沙灣'], groups: [
+      { title: '深水埗 → 白田邨／蘇屋邨', kws: ['深水埗站', '深水埗'], routes: [['KMB', '2D'], ['KMB', '2E'], ['KMB', '2'], ['KMB', '2A']] },
+      { title: '往澤安邨（小巴）', kws: ['深水埗', '長沙灣'], routes: [['GMB', '30A', 'KLN'], ['GMB', '30B', 'KLN']] }],
+    guides: [
+      C('深水埗、長沙灣市中心', '全平地。', '深水埗站', []),
+      IN('長順街／長荔街（D2 Place）', '有打斜過馬路。'),
+      SL('白田邨、澤安邨、蘇屋邨', '上斜多，建議搭車。', '深水埗站', ['白田邨', '澤安邨', '蘇屋邨'])] },
+  { name: '尖沙咀', region: '九龍', alias: ['紅磡'], groups: [
+      { title: '尖沙咀碼頭 → 紅磡／何文田', kws: ['尖沙咀碼頭', '尖沙咀'], routes: [['KMB', '5'], ['KMB', '8'], ['KMB', '8A'], ['KMB', '28']] },
+      { title: '尖沙咀／紅磡', kws: ['尖沙咀', '紅磡'], routes: [['KMB', '5C'], ['KMB', '11K'], ['KMB', '21']] }],
+    guides: [
+      C('海港城、K11、黃埔花園、馬頭圍道', '全平地。', '尖沙咀站', ['海港城', 'K11', '黃埔花園']),
+      SL('天文台道、山林道、紅磡何文田山道', '斜路黑點，建議搭車。', '尖沙咀站', [])] },
+  /* ---- 港島 ---- */
+  { name: '中環', region: '港島', alias: ['上環', '西營盤'], groups: [
+      { title: '中環／金鐘 → 半山（城巴）', kws: ['中環', '金鐘'], routes: [['CTB', '12'], ['CTB', '12M'], ['CTB', '13'], ['CTB', '23'], ['CTB', '40M']] },
+      { title: '中環專線小巴', kws: ['中環', '金鐘'], routes: [['GMB', '1', 'HKI'], ['GMB', '2', 'HKI'], ['GMB', '3', 'HKI']] }],
+    guides: [
+      C('IFC ↔ 交易廣場 ↔ 置地廣場 ↔ 恒生總行', '中環全天候天橋網。', 'IFC', ['交易廣場', '置地廣場', '恒生總行']),
+      IN('中環至半山自動扶手電梯', '10:00 後為上山方向，上半山善用。'),
+      IN('平地代步', '善用電車（叮叮）。'),
+      SL('半山（羅便臣道、干德道、堅道、般咸道）、蘇豪區', '斜路黑點。', '中環站', ['羅便臣道', '堅道', '蘇豪']),
+      SL('西營盤正街／東邊街', '全港最陡峭斜路之一。', '西營盤站', ['西營盤正街'])] },
+  { name: '銅鑼灣', region: '港島', alias: ['灣仔'], groups: [
+      { title: '銅鑼灣／灣仔 → 大坑／渣甸山／半山', kws: ['銅鑼灣', '灣仔'], routes: [['CTB', '25A'], ['CTB', '81'], ['CTB', '11'], ['CTB', '6'], ['CTB', '15']] },
+      { title: '銅鑼灣專線小巴', kws: ['銅鑼灣', '灣仔'], routes: [['GMB', '25', 'HKI'], ['GMB', '28', 'HKI']] }],
+    guides: [
+      C('軒尼詩道、駱克道、時代廣場、希慎廣場', '全平路；沿海平地善用電車（叮叮）。', '銅鑼灣站', ['時代廣場', '希慎廣場']),
+      SL('大坑勵德邨、渣甸山、堅尼地道、司徒拔道、跑馬地山光道', '斜路黑點，建議搭車。', '銅鑼灣站', ['勵德邨', '渣甸山'])] },
+  { name: '北角太古', region: '港島', alias: ['北角', '太古', '柴灣'], groups: [
+      { title: '北角 → 半山／寶馬山／柴灣', kws: ['北角', '太古'], routes: [['CTB', '25'], ['CTB', '27'], ['CTB', '85'], ['CTB', '81'], ['CTB', '82']] },
+      { title: '北角／柴灣專線小巴', kws: ['北角', '太古', '柴灣'], routes: [['GMB', '49M', 'HKI'], ['GMB', '43M', 'HKI'], ['GMB', '47M', 'HKI']] }],
+    guides: [
+      C('太古城中心 ↔ 太古坊 ↔ 康怡廣場', '全冷氣室內通道，極少斜路。', '太古城中心', ['太古坊', '康怡廣場']),
+      SL('北角半山（寶馬山、百福道、丹拿山）', '斜路黑點，建議搭車。', '北角站', ['寶馬山', '百福道']),
+      SL('柴灣（興華邨／峰華邨／環翠邨）', '斜路多。', '柴灣站', ['興華邨', '峰華邨', '環翠邨'])] },
+  { name: '香港仔', region: '港島', alias: ['鴨脷洲'], groups: [
+      { title: '香港仔 → 華富／置富／利東', kws: ['香港仔'], routes: [['CTB', '7'], ['CTB', '70'], ['CTB', '37A'], ['CTB', '97'], ['CTB', '98']] },
+      { title: '香港仔專線小巴', kws: ['香港仔'], routes: [['GMB', '4A', 'HKI'], ['GMB', '4C', 'HKI']] }],
+    guides: [
+      C('香港仔海傍道、海怡半島', '平地為主。', '香港仔', ['海怡半島']),
+      SL('利東邨', '極斜大斜路。', '香港仔', ['利東邨']),
+      SL('石排灣邨、華富邨、置富花園', '斜路多，建議搭車。', '香港仔', ['石排灣邨', '華富邨', '置富花園'])] }
+];
+const areaOf = n => AREAS.find(a => a.name === n || a.alias.includes(n));
+const customAreas = () => S.districts.filter(d => !areaOf(d));
+function curArea() {
+  const n = S.pick.navArea;
+  if (n && (areaOf(n) || S.districts.includes(n))) return areaOf(n) ? areaOf(n).name : n;
+  const a = areaOf(S.pick.district); return a ? a.name : AREAS[0].name;
+}
+
+/* ---- API helpers ---- */
+async function jfetch(url, opt) {
+  const c = new AbortController(), t = setTimeout(() => c.abort(), 12000);
+  try { const r = await fetch(url, { signal: c.signal, cache: 'no-store', ...opt }); if (!r.ok) throw new Error('HTTP ' + r.status); return await r.json(); }
+  finally { clearTimeout(t); }
+}
+const jget = url => jfetch(url);
+const mtrbGet = route => jfetch(API.mtrb, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ language: 'zh', routeName: route }) });
+let _kmbStopsP = null;
+function kmbStops() {
+  return _kmbStopsP = _kmbStopsP || jget(API.kmb + '/stop').then(j => { const m = {}; j.data.forEach(s => m[s.stop] = s.name_tc); return m; }).catch(e => { _kmbStopsP = null; throw e; });
+}
+const _ctbNames = {};
+function mkDir(o) { const f = o.stops[0].name, l = o.stops[o.stops.length - 1].name; o.dest = l; o.label = `${o.tag || ''}${f} → ${l}`; return o; }
+async function loadRoute(co, route, regions) {
+  const dirs = [];
+  if (co === 'KMB') {
+    const names = await kmbStops();
+    const res = await Promise.all(['outbound', 'inbound'].map(b => jget(`${API.kmb}/route-stop/${route}/${b}/1`).then(j => [b, j.data || []]).catch(() => [b, []])));
+    for (const [b, list] of res) {
+      if (!list.length) continue;
+      const stops = list.map(s => ({ seq: +s.seq, id: s.stop, name: names[s.stop] || s.stop })).sort((x, y) => x.seq - y.seq);
+      dirs.push(mkDir({ co, route, dir: b === 'outbound' ? 'O' : 'I', svc: '1', stops }));
+    }
+  } else if (co === 'CTB') {
+    for (const b of ['outbound', 'inbound']) {
+      let list = []; try { list = (await jget(`${API.ctb}/route-stop/CTB/${route}/${b}`)).data || []; } catch (_) { }
+      if (!list.length) continue;
+      await Promise.all([...new Set(list.map(s => s.stop))].filter(id => !_ctbNames[id]).map(id => jget(`${API.ctb}/stop/${id}`).then(j => _ctbNames[id] = j.data.name_tc).catch(() => _ctbNames[id] = id)));
+      const stops = list.map(s => ({ seq: +s.seq, id: s.stop, name: _ctbNames[s.stop] })).sort((x, y) => x.seq - y.seq);
+      dirs.push(mkDir({ co, route, dir: b === 'outbound' ? 'O' : 'I', stops }));
+    }
+  } else if (co === 'MTRB') {
+    const list = (await mtrbGet(route)).busStop || [];
+    for (const ud of ['U', 'D']) {
+      const ids = list.filter(s => new RegExp('-' + ud + '\\d').test(s.busStopId));
+      if (!ids.length) continue;
+      dirs.push({ co, route, dir: ud, dest: ud === 'U' ? '去程方向' : '回程方向', label: `${ud === 'U' ? '去程' : '回程'}（共 ${ids.length} 站；港鐵未公開站名，只顯示站號）`,
+        stops: ids.map((s, i) => ({ seq: i + 1, id: s.busStopId, name: `第 ${i + 1} 站（${s.busStopId}）` })) });
+    }
+  } else {
+    // 小巴路線號全港重複：用 region 過濾（NT/KLN/HKI）
+    const regs = regions && regions.length ? regions : ['NT', 'KLN', 'HKI'];
+    const rr = await Promise.all(regs.map(rg => jget(`${API.gmb}/route/${rg}/${encodeURIComponent(route)}`).then(j => [rg, Array.isArray(j.data) ? j.data : ((j.data && j.data.routes) || [])]).catch(() => [rg, []])));
+    for (const [rg, routes] of rr) for (const r of routes) for (const d of (r.directions || [])) {
+      try {
+        const j = await jget(`${API.gmb}/route-stop/${r.route_id}/${d.route_seq}`);
+        const rs = (j.data && j.data.route_stops) || [];
+        if (!rs.length) continue;
+        dirs.push(mkDir({ co, route, tag: GMB_REGION[rg] + ' ', routeId: r.route_id, routeSeq: d.route_seq,
+          stops: rs.map(s => ({ seq: s.stop_seq, id: s.stop_id, name: s.name_tc || String(s.stop_id) })) }));
+      } catch (_) { }
+    }
+  }
+  if (!dirs.length) throw new Error(`搵唔到${CO[co].name}路線 ${route}${co === 'GMB' && regions && regions.length ? '（' + regions.map(r => GMB_REGION[r]).join('／') + '）' : ''}`);
+  return dirs;
+}
+function entryFrom(d, s) {
+  return { key: `${d.co}|${d.route}|${d.dir || d.routeId + '-' + d.routeSeq}|${s.id}`, co: d.co, route: d.route, dirKey: d.dir, svc: d.svc || '1', routeId: d.routeId, routeSeq: d.routeSeq,
+    stopId: s.id, stopSeq: s.seq, stopName: s.name, dest: d.dest, dirLabel: d.label };
+}
+async function resolvePreset(def) {
+  if (def.co === 'MTRB') { // 港鐵巴士：去程首站固定為 {route}-U010
+    return { key: `MTRB|${def.route}|U|${def.route}-U010`, co: 'MTRB', route: def.route, dirKey: 'U', stopId: `${def.route}-U010`, stopName: '起點站（去程首站）', dest: '去程方向', dirLabel: '去程首站' };
+  }
+  const dirs = await loadRoute(def.co, def.route, def.region ? [def.region] : undefined);
+  let best = null;
+  for (const d of dirs) d.stops.forEach((s, i) => {
+    if (def.kws.some(k => s.name.includes(k))) { const pos = i / d.stops.length; if (!best || pos < best.pos) best = { d, s, pos }; }
+  });
+  if (!best) throw new Error(`未能自動搵到「${def.kws.join('／')}」站，請用下面「新增站點」揀站後收藏`);
+  return entryFrom(best.d, best.s);
+}
+async function fetchEta(e) {
+  const now = Date.now(); let rows = [], note = '';
+  if (e.co === 'KMB' || e.co === 'CTB') {
+    const url = e.co === 'KMB' ? `${API.kmb}/eta/${e.stopId}/${e.route}/${e.svc || 1}` : `${API.ctb}/eta/CTB/${e.stopId}/${e.route}`;
+    const arr = ((await jget(url)).data || []).filter(x => x.route === e.route && (!e.dirKey || x.dir === e.dirKey));
+    note = (arr.find(x => x.rmk_tc) || {}).rmk_tc || '';
+    rows = arr.filter(x => x.eta).sort((a, b) => new Date(a.eta) - new Date(b.eta)).slice(0, 3).map(x => ({ min: Math.max(0, Math.round((new Date(x.eta) - now) / 60000)), rmk: x.rmk_tc || '' }));
+  } else if (e.co === 'MTRB') {
+    const st = ((await mtrbGet(e.route)).busStop || []).find(s => s.busStopId === e.stopId);
+    if (!st) throw new Error('港鐵巴士暫無此站資料（可能未服務時段）');
+    note = st.busStopStatusRemarkContent || '';
+    rows = (st.bus || []).map(b => { let sec = +b.arrivalTimeInSecond; if (!(sec < 108000)) sec = +b.departureTimeInSecond; return { min: sec < 108000 ? Math.max(0, Math.round(sec / 60)) : null, rmk: b.busRemark || '' }; }).filter(x => x.min != null).slice(0, 3);
+  } else {
+    let arr = (await jget(`${API.gmb}/eta/route-stop/${e.routeId}/${e.routeSeq}/${e.stopSeq}`)).data;
+    if (!Array.isArray(arr)) arr = (arr && arr.eta) || [];
+    note = (arr.find(x => x.remarks_tc) || {}).remarks_tc || '';
+    rows = arr.slice(0, 3).map(x => ({ min: typeof x.diff === 'number' ? Math.max(0, x.diff) : (x.timestamp ? Math.max(0, Math.round((new Date(x.timestamp) - now) / 60000)) : null), rmk: x.remarks_tc || '' }));
+  }
+  return { rows, note };
+}
+async function busQuery(def) {
+  const k = def.key; ui.eta[k] = { loading: true }; renderBus();
+  try {
+    let r = def.resolved || S.bus.cache[k];
+    if (!r) { r = await resolvePreset(def); S.bus.cache[k] = r; save(); }
+    const x = await fetchEta(r); ui.eta[k] = { rows: x.rows, note: x.note, r, t: Date.now() };
+  } catch (err) { ui.eta[k] = { err: (err && err.name === 'AbortError') ? '連線逾時，請重試' : (err.message === 'Failed to fetch' ? '網絡錯誤，請檢查連線' : (err.message || '查詢失敗')) }; }
+  renderBus();
+}
+function presetDefs(area, gi) {
+  const g = area.groups[gi];
+  return g.routes.map(([co, route, region]) => ({ key: `P|${area.name}|${gi}|${co}|${route}`, co, route, region, kws: g.kws, fixed: !!g.fixed }));
+}
+function favDefs() { return S.bus.favs.map(f => ({ key: f.key, co: f.co, route: f.route, resolved: f, fav: true })); }
+function findDef(k) {
+  for (const a of AREAS) for (let i = 0; i < a.groups.length; i++) { const d = presetDefs(a, i).find(x => x.key === k); if (d) return d; }
+  return favDefs().find(x => x.key === k);
+}
+
+/* ---- bus UI ---- */
+function etaHtml(k) {
+  const s = ui.eta[k];
+  if (!s) return '<div class="text-xs text-neutral-500 mt-1">未查詢，按「刷新」</div>';
+  if (s.loading) return '<div class="text-sm text-amber-400 mt-1">⏳ 查詢中…（首次解析站點較慢）</div>';
+  if (s.err) return `<div class="text-sm text-red-400 mt-1">❌ ${esc(s.err)}</div>`;
+  const pills = s.rows.length ? s.rows.map((r, i) => `<span class="rounded-xl px-3 py-1 big ${i === 0 ? 'bg-green-500 text-black text-2xl' : 'bg-neutral-800 text-lg'}">${r.min == null ? '—' : r.min <= 0 ? '即將' : r.min + '分'}</span>`).join('') : `<span class="text-neutral-400">暫無班次${s.note ? '：' + esc(s.note) : ''}</span>`;
+  const t = new Date(s.t).toLocaleTimeString('zh-HK', { hour12: false });
+  return `<div class="flex flex-wrap items-center gap-2 mt-2">${pills}</div>
+    <div class="text-xs text-neutral-500 mt-1">📍${esc(s.r.stopName)} · 更新 ${t}${s.rows.length && s.note ? ' · ' + esc(s.note) : ''}</div>`;
+}
+function busRow(def) {
+  const r = def.resolved || S.bus.cache[def.key], co = CO[def.co];
+  const sub = r ? `${esc(r.stopName)} → 往 ${esc(r.dest)}` : (def.fixed ? '港鐵巴士去程首站' : `站名關鍵字：${esc((def.kws || []).join('／'))}${def.region ? '（' + GMB_REGION[def.region] + '）' : ''}`);
+  return `<div class="rounded-2xl bg-neutral-900 border border-neutral-800 p-3 mb-2">
+    <div class="flex items-center justify-between gap-2"><div class="min-w-0"><span class="rounded-lg px-2 py-1 text-xs font-extrabold text-black" style="background:${co.color}">${co.name}</span> <b class="text-xl">${esc(def.route)}</b>
+      <div class="text-sm text-neutral-400 truncate">${sub}</div></div>
+      <div class="flex gap-1 shrink-0"><button class="btn btn-sm" data-act="busOne" data-k="${esc(def.key)}">🔄 刷新</button>${def.fav ? `<button class="btn btn-sm btn-ghost" data-act="busDelFav" data-k="${esc(def.key)}">✕</button>` : ''}</div></div>
+    ${etaHtml(def.key)}</div>`;
+}
+function busHtml() {
+  const a = areaOf(curArea());
+  let h = '';
+  if (a) a.groups.forEach((g, gi) => {
+    h += `<div class="mb-3"><div class="flex items-center justify-between gap-2 mb-2"><div class="font-bold text-sm">${esc(g.title)}</div>
+      <button class="btn btn-sm btn-primary shrink-0" data-act="busGroup" data-d="${esc(a.name)}" data-g="${gi}">🔄 全部</button></div>${presetDefs(a, gi).map(busRow).join('')}</div>`;
+  });
+  else h += `<div class="text-sm text-neutral-400 mb-3">此自訂地區暫無內置站點庫，可於下面新增常用站點。</div>`;
+  const fv = favDefs();
+  h += `<div class="flex items-center justify-between mb-2"><div class="font-extrabold">⭐ 我的收藏站點（${fv.length}）</div>${fv.length ? '<button class="btn btn-sm" data-act="busFavAll">🔄 全部</button>' : ''}</div>`;
+  h += fv.length ? fv.map(busRow).join('') : '<div class="text-sm text-neutral-400">未有收藏。於下面輸入路線號揀站，按 ⭐ 收藏。</div>';
+  return h;
+}
+function pickerHtml() {
+  const p = ui.picker; if (!p) return '';
+  if (p.loading) return '<div class="text-amber-400 mt-3">⏳ 載入站點…（九巴首次需下載站名，數秒）</div>';
+  if (p.err) return `<div class="text-red-400 mt-3">❌ ${esc(p.err)}</div>`;
+  const sel = p.sel || 0, d = p.dirs[sel];
+  return `<div class="mt-3"><div class="lbl mb-1">揀方向</div><div class="grid gap-2 mb-2">${p.dirs.map((x, i) => `<button class="chip ${i === sel ? 'on' : ''} text-left" style="border-radius:14px;padding:8px 14px" data-act="busDir" data-i="${i}">${esc(x.label)}</button>`).join('')}</div>
+    <div class="lbl mb-1">揀站（查詢或收藏）</div>
+    <div class="max-h-96 overflow-y-auto grid gap-2">${d.stops.map((s, i) => { const k = entryFrom(d, s).key; return `<div class="bg-neutral-900 rounded-xl p-2 flex items-center gap-2">
+      <div class="flex-1 min-w-0"><div class="text-xs text-neutral-500">${s.seq}</div><div class="font-bold text-sm">${esc(s.name)}</div>${ui.eta[k] ? etaHtml(k) : ''}</div>
+      <button class="btn btn-sm" data-act="busQ" data-i="${i}">查</button><button class="btn btn-sm btn-primary" data-act="busFav" data-i="${i}">⭐</button></div>`; }).join('')}</div></div>`;
+}
+function renderBus() {
+  const b = $('#busBox'); if (b) b.innerHTML = busHtml();
+  const p = $('#busPicker'); if (p) p.innerHTML = pickerHtml();
+}
+const GUIDE_STYLE = {
+  cover: ['#22c55e', 'text-green-400', '🌂 有蓋天橋捷徑（綠卡）'],
+  slope: ['#ef4444', 'text-red-400', '⛰️ 斜路黑點（紅卡）'],
+  info: ['#3b82f6', 'text-blue-400', 'ℹ️ 提示']
+};
+function guideHtml(name) {
+  const a = areaOf(name);
+  if (!a) return `<div class="card text-sm text-neutral-400 mb-3">「${esc(name)}」為自訂地區，暫無內置行路攻略。</div>`;
+  const dir = (o, t) => `https://www.google.com/maps/dir/?api=1&origin=${encodeURIComponent(o + ' 香港')}&destination=${encodeURIComponent(t + ' 香港')}&travelmode=walking`;
+  return a.guides.map(g => { const st = GUIDE_STYLE[g.type]; return `<div class="card mb-2" style="border-left:5px solid ${st[0]}">
+    <div class="text-xs font-extrabold ${st[1]}">${st[2]}</div>
+    <div class="font-bold mt-1">${esc(g.title)}</div><div class="text-sm text-neutral-300 mt-1">${esc(g.tip)}</div>
+    ${g.dests.length ? `<div class="flex flex-wrap gap-2 mt-2">${g.dests.map(t => `<a class="btn btn-sm" href="${dir(g.origin, t)}" target="_blank" rel="noopener">🚶 ${esc(g.origin)}→${esc(t)}</a>`).join('')}</div>` : ''}</div>`; }).join('');
+}
+function viewNav() {
+  const cur = curArea(), a = areaOf(cur), sess = S.session;
+  const cust = customAreas();
+  const curRegion = a ? a.region : '自訂';
+  const regions = cust.length ? [...REGIONS, '自訂'] : REGIONS;
+  const inRegion = curRegion === '自訂' ? cust : AREAS.filter(x => x.region === curRegion).map(x => x.name);
+  const q = k => `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(cur + ' ' + k)}`;
+  const links = [['🚇 港鐵站', '港鐵站'], ['🚌 巴士站/小巴站', '巴士站'], ['🍜 食肆', '餐廳'], ['🏪 便利店', '便利店'], ['🚻 公廁', '公共洗手間'], ['⚡ 充電/叉電', '充電寶租借']];
+  return `
+  <section class="card mb-3">
+    <div class="lbl mb-1">當前狀態</div>
+    ${sess ? `<div class="flex items-center justify-between"><div>${pdot(sess.platform)} <b>${esc(sess.platform)}</b> · ${esc(sess.district)}</div><div class="big text-green-400 text-xl" id="liveTime2">--</div></div>
+      <div class="text-sm text-neutral-400 mt-1">開工中，動態淨時薪 <b class="text-white" id="liveNet2">--</b></div>`
+      : `<div class="text-neutral-400">未開工。到「時薪記帳」按開始開工。</div>`}
+  </section>
+  <section class="card mb-3">
+    <div class="lbl mb-2">分區</div>
+    <div class="grid grid-cols-4 gap-2 mb-3">${regions.map(r => `<button class="chip justify-center px-1 ${r === curRegion ? 'on' : ''}" data-act="navRegion" data-v="${r}">${r}</button>`).join('')}</div>
+    <div class="flex flex-wrap gap-2 mb-3">${inRegion.map(x => `<button class="chip ${x === cur ? 'on' : ''}" data-act="navDistrict" data-v="${esc(x)}">${esc(x)}</button>`).join('')}</div>
+    <div class="lbl mb-1">或用下拉選單快速切換</div>
+    <select class="inp" data-nav="area">${REGIONS.map(r => `<optgroup label="${r}">${AREAS.filter(x => x.region === r).map(x => `<option ${x.name === cur ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</optgroup>`).join('')}${cust.length ? `<optgroup label="自訂">${cust.map(x => `<option ${x === cur ? 'selected' : ''}>${esc(x)}</option>`).join('')}</optgroup>` : ''}</select>
+  </section>
+  <section class="card mb-3">
+    <div class="font-extrabold mb-2">🚌 實時到站 · ${esc(cur)}（最近 3 班）</div>
+    <div id="busBox">${busHtml()}</div>
+    <details class="mt-3"><summary class="btn w-full">➕ 新增站點（輸入路線號）</summary>
+      <div class="mt-3 grid grid-cols-2 gap-2"><select id="busCo" class="inp"><option value="KMB">九巴</option><option value="CTB">城巴</option><option value="GMB">專線小巴</option><option value="MTRB">港鐵巴士</option></select>
+        <select id="busReg" class="inp"><option value="">小巴地區：全部</option><option value="NT">新界小巴</option><option value="KLN">九龍小巴</option><option value="HKI">港島小巴</option></select></div>
+      <input id="busRoute" class="inp mt-2" placeholder="路線號 例如 42M" autocapitalize="characters">
+      <button class="btn btn-primary w-full mt-2" data-act="busLoad">載入站點</button>
+      <div class="text-xs text-neutral-500 mt-1">小巴路線號全港重複，請揀返正確地區。</div>
+      <div id="busPicker">${pickerHtml()}</div></details>
+    <div class="text-xs text-neutral-500 mt-2">資料來源：香港政府資料一線通（九巴／城巴／專線小巴／港鐵巴士）。預設站點以站名自動配對，如不準確請用「新增站點」揀站收藏。輕鐵、電車暫未提供實時資料。</div>
+  </section>
+  <h2 class="font-extrabold mb-2">🚶 步兵行路攻略 · ${esc(cur)}</h2>
+  ${guideHtml(cur)}
+  <section class="card mb-3">
+    <div class="font-extrabold mb-2">📍 Google Maps 輔助搜尋 · ${esc(cur)}</div>
+    <div class="grid grid-cols-2 gap-2">
+      ${links.map(l => `<a class="btn" href="${q(l[1])}" target="_blank" rel="noopener">${l[0]}</a>`).join('')}
+    </div>
+    <button class="btn btn-primary w-full mt-3" data-act="nearMe">🧭 用我現時位置搵附近港鐵站</button>
+  </section>
+  <section class="card text-sm text-neutral-400">
+    <b class="text-neutral-200">🛰️ 伏位雷達</b>：分頁位置已預留，日後版本推出。
+  </section>`;
+}
+
+/* ================= 時薪記帳 ================= */
+function viewEarn() {
+  const s = S.session;
+  let h = '';
+  if (!s) {
+    h += `<section class="card mb-3">
+      <div class="lbl mb-2">平台</div>
+      <div class="flex flex-wrap gap-2 mb-3">${S.platforms.map(p => `<button class="chip justify-center ${S.pick.platform === p ? 'on' : ''}" data-act="pickPlatform" data-v="${p}">${esc(p)}</button>`).join('')}</div>
+      <div class="lbl mb-2">地區</div>
+      <div class="flex flex-wrap gap-2 mb-3">${S.districts.map(x => `<button class="chip ${S.pick.district === x ? 'on' : ''}" data-act="pickDistrict" data-v="${esc(x)}">${esc(x)}</button>`).join('')}
+        <button class="chip" data-act="addDistrict">＋自訂</button></div>
+      <button class="btn btn-primary w-full text-xl" style="min-height:64px" data-act="startShift">▶ 開始開工</button>
+    </section>`;
+  } else {
+    h += `<section class="card mb-3" style="border-color:${PCOLOR[s.platform]}">
+      <div class="flex justify-between items-center"><div>${pdot(s.platform)} <b>${esc(s.platform)}</b> · ${esc(s.district)}</div><div class="lbl">開工 ${new Date(s.start).toLocaleTimeString('zh-HK', { hour: '2-digit', minute: '2-digit' })}</div></div>
+      <div class="big text-center text-5xl my-3 text-green-400" id="liveTime">00:00:00</div>
+      <div class="text-center lbl">當前動態實質淨時薪</div>
+      <div class="big text-center text-4xl" id="liveNet">--</div>
+      <div class="grid grid-cols-3 gap-2 mt-3 text-center">
+        <div><div class="lbl">淨收入</div><div class="big" id="liveGross">--</div></div>
+        <div><div class="lbl">單/小時</div><div class="big" id="liveOrdHr">--</div></div>
+        <div><div class="lbl">平均每單淨賺</div><div class="big" id="livePer">--</div></div>
+      </div>
+    </section>
+    <section class="card mb-3">
+      <div class="lbl mb-2">快速記一單（該單收入 HK$）</div>
+      <div class="flex gap-2"><input id="orderAmt" class="inp" type="number" inputmode="decimal" placeholder="例如 32">
+        <button class="btn btn-primary shrink-0" data-act="addOrder">＋1 單</button></div>
+      <div class="grid grid-cols-3 gap-2 mt-3">
+        <div><div class="lbl mb-1">總收入 HK$</div><input class="inp" type="number" inputmode="decimal" data-field="income" value="${s.income || ''}" placeholder="0"></div>
+        <div><div class="lbl mb-1">完成單數</div><input class="inp" type="number" inputmode="numeric" data-field="orders" value="${s.orders || ''}" placeholder="0"></div>
+        <div><div class="lbl mb-1">車費 HK$</div><input class="inp" type="number" inputmode="decimal" data-field="fare" value="${s.fare || ''}" placeholder="0"></div>
+      </div>
+      <div class="lbl mt-3 mb-1">八達通扣數 快速加車費</div>
+      <div class="grid grid-cols-4 gap-2">${[3, 5, 8, 12].map(v => `<button class="btn btn-sm" data-act="addFare" data-v="${v}">+$${v}</button>`).join('')}</div>
+      <div class="grid grid-cols-2 gap-2 mt-3">
+        <button class="btn btn-sm" data-act="undoOrder">－1 單</button>
+        <button class="btn btn-danger" data-act="endShift">⏹ 結束收工</button>
+      </div>
+    </section>`;
+  }
+  h += statsHtml() + historyHtml();
+  return h;
+}
+function groupStats(keyFn) {
+  const m = {};
+  for (const r of S.history) {
+    const k = keyFn(r); m[k] = m[k] || { income: 0, orders: 0, fare: 0, ms: 0, n: 0 };
+    m[k].income += r.income; m[k].orders += r.orders; m[k].fare += r.fare; m[k].ms += r.ms; m[k].n++;
+  }
+  return Object.entries(m).map(([k, v]) => ({ k, ...v, ...calc(v.income, v.orders, v.fare, v.ms) })).sort((a, b) => b.netHr - a.netHr);
+}
+function statCard(g, color) {
+  return `<div class="card" style="border-left:5px solid ${color || '#22c55e'}">
+    <div class="flex justify-between items-center"><b>${esc(g.k)}</b><span class="lbl">${g.n} 更 · ${fmtHrs(g.h)}</span></div>
+    <div class="big text-2xl text-green-400">${money(g.netHr)}<span class="text-sm text-neutral-400"> /小時</span></div>
+    <div class="grid grid-cols-3 gap-1 text-xs text-neutral-400 mt-1"><div>${r2(g.ordHr)} 單/h</div><div>${money(g.perOrder)}/單</div><div>淨 ${money(g.net)}</div></div></div>`;
+}
+function statsHtml() {
+  if (!S.history.length) return `<section class="card text-neutral-400 text-center mb-3">完成第一更後，這裡會顯示按地區／平台的統計對比。</section>`;
+  const tot = calc(S.history.reduce((a, r) => a + r.income, 0), S.history.reduce((a, r) => a + r.orders, 0), S.history.reduce((a, r) => a + r.fare, 0), S.history.reduce((a, r) => a + r.ms, 0));
+  return `<h2 class="font-extrabold mt-4 mb-2">📊 總覽</h2>
+    <div class="card mb-3 grid grid-cols-2 gap-2 text-center">
+      <div><div class="lbl">累計淨賺</div><div class="big text-xl">${money(tot.net)}</div></div>
+      <div><div class="lbl">平均實質時薪</div><div class="big text-xl text-green-400">${money(tot.netHr)}</div></div>
+      <div><div class="lbl">平均單/小時</div><div class="big text-xl">${r2(tot.ordHr)}</div></div>
+      <div><div class="lbl">平均每單淨賺</div><div class="big text-xl">${money(tot.perOrder)}</div></div></div>
+    <h2 class="font-extrabold mb-2">🏙️ 按地區（高至低）</h2><div class="grid gap-2 mb-3">${groupStats(r => r.district).map(g => statCard(g)).join('')}</div>
+    <h2 class="font-extrabold mb-2">🛵 按平台（高至低）</h2><div class="grid gap-2 mb-3">${groupStats(r => r.platform).map(g => statCard(g, PCOLOR[g.k])).join('')}</div>`;
+}
+function historyHtml() {
+  if (!S.history.length) return '';
+  return `<h2 class="font-extrabold mt-4 mb-2">🕘 最近記錄</h2><div class="grid gap-2">${S.history.slice().reverse().slice(0, 15).map(r => {
+    const c = calc(r.income, r.orders, r.fare, r.ms);
+    return `<div class="card flex items-center justify-between"><div><div>${pdot(r.platform)} <b>${esc(r.platform)}</b> · ${esc(r.district)}</div>
+      <div class="lbl">${new Date(r.start).toLocaleDateString('zh-HK')} · ${fmtHrs(c.h)} · ${r.orders} 單 · 車費 ${money(r.fare)}</div></div>
+      <div class="text-right"><div class="big text-green-400">${money(c.netHr)}/h</div><button class="lbl underline min-h-[48px]" data-act="delHistory" data-id="${r.id}">刪除</button></div></div>`;
+  }).join('')}</div>`;
+}
+function updateLive() {
+  const s = S.session; if (!s) return;
+  const ms = Date.now() - s.start, c = calc(s.income, s.orders, s.fare, ms);
+  const set = (id, v) => { const e = document.getElementById(id); if (e) e.textContent = v; };
+  set('liveTime', fmtDur(ms)); set('liveTime2', fmtDur(ms));
+  const netTxt = ms < 60000 ? '--' : money(c.netHr) + '/h';
+  set('liveNet', netTxt); set('liveNet2', netTxt);
+  set('liveGross', money(c.net)); set('liveOrdHr', ms < 60000 ? '--' : r2(c.ordHr)); set('livePer', s.orders ? money(c.perOrder) : '--');
+  const el = document.getElementById('liveNet'); if (el) el.className = 'big text-center text-4xl ' + (c.netHr < 0 ? 'text-red-400' : '');
+}
+
+/* ================= COD 找續 ================= */
+function toTenths(str) { const n = parseFloat(str); return isNaN(n) ? 0 : Math.round(n * 10); }
+function breakdown(tenths) {
+  const out = []; let rest = tenths;
+  for (const d of DENOMS) { const n = Math.floor(rest / d); if (n > 0) { out.push({ d: d / 10, n }); rest -= n * d; } }
+  return { out, rest };
+}
+function viewCod() {
+  const c = S.cod, limit = c.limits[c.platform] || 600;
+  const pct = c.total / limit, lvl = pct >= 1 ? 2 : pct >= 0.8 ? 1 : 0;
+  const col = ['border-green-600 text-green-400', 'border-amber-500 text-amber-400', 'border-red-500 text-red-400 alarm'][lvl];
+  const owed = toTenths(ui.owed), paid = toTenths(ui.paid), chg = paid - owed;
+  const bd = chg > 0 ? breakdown(chg) : { out: [] };
+  let h = `<section class="card mb-3 border-2 ${col.split(' ').filter(x => x.startsWith('border') || x === 'alarm').join(' ')}">
+    <div class="flex justify-between items-center"><div class="lbl">當更已收現金（錢包負數）</div>
+      <div class="flex gap-1">${S.platforms.map(p => `<button class="chip text-xs ${c.platform === p ? 'on' : ''}" style="min-height:48px;padding:0 10px" data-act="codPlatform" data-v="${p}">${esc(p)}</button>`).join('')}</div></div>
+    <div class="big text-4xl mt-1 ${col.split(' ').find(x => x.startsWith('text'))}">-${money(c.total).replace('HK$', 'HK$')}</div>
+    <div class="h-3 rounded-full bg-neutral-800 mt-2 overflow-hidden"><div class="h-full ${['bg-green-500', 'bg-amber-500', 'bg-red-500'][lvl]}" style="width:${Math.min(100, pct * 100)}%"></div></div>
+    <div class="flex justify-between text-xs mt-1 text-neutral-400"><span>警戒線 -${money(limit)}</span><span>${lvl === 2 ? '⚠️ 已超上限！請盡快交現金' : lvl === 1 ? '⚠️ 接近上限（' + Math.round(pct * 100) + '%）' : '剩餘 ' + money(limit - c.total)}</span></div>
+    <div class="grid grid-cols-2 gap-2 mt-3"><button class="btn btn-sm" data-act="codLimit">✏️ 改上限</button><button class="btn btn-sm btn-warn" data-act="codSettle">💵 已交現金清零</button></div>
+  </section>`;
+  h += `<section class="card mb-3">
+    <div class="grid grid-cols-2 gap-2 mb-2">
+      <button class="text-left rounded-2xl p-3 border-2 ${ui.field === 'owed' ? 'border-green-500 bg-neutral-900' : 'border-neutral-700'}" data-act="codField" data-v="owed" style="min-height:48px"><div class="lbl">訂單應收</div><div class="big text-3xl">${ui.owed || '0'}</div></button>
+      <button class="text-left rounded-2xl p-3 border-2 ${ui.field === 'paid' ? 'border-green-500 bg-neutral-900' : 'border-neutral-700'}" data-act="codField" data-v="paid" style="min-height:48px"><div class="lbl">客人實付</div><div class="big text-3xl">${ui.paid || '0'}</div></button>
+    </div>
+    <div class="grid grid-cols-5 gap-2 mb-2"><button class="btn btn-sm" data-act="codQuick" data-v="exact">剛好</button>${[50, 100, 500, 1000].map(v => `<button class="btn btn-sm ${v === 100 || v === 500 ? 'btn-primary' : ''}" data-act="codQuick" data-v="${v}">$${v}</button>`).join('')}</div>
+    <div class="grid grid-cols-3 gap-2">
+      ${['7', '8', '9', '4', '5', '6', '1', '2', '3', '.', '0', '⌫'].map(k => `<button class="key" data-act="codKey" data-v="${k}">${k}</button>`).join('')}
+    </div>
+    <button class="btn btn-sm w-full mt-2" data-act="codClear">清除</button>
+  </section>`;
+  const status = !owed ? '請輸入訂單應收金額' : !paid ? '請輸入客人實付金額' : chg < 0 ? `⚠️ 仲欠 ${money(-chg / 10)}` : chg === 0 ? '✅ 剛好，毋須找續' : '';
+  h += `<section class="card mb-3 text-center">
+    <div class="lbl">應找金額</div>
+    <div class="big text-5xl ${chg < 0 ? 'text-red-400' : 'text-green-400'}">${owed && paid ? money(chg / 10) : '--'}</div>
+    ${status ? `<div class="mt-1 text-neutral-300">${status}</div>` : ''}
+    ${bd.out.length ? `<div class="lbl mt-3 mb-1">最少紙幣／硬幣組合</div><div class="flex flex-wrap justify-center gap-2">${bd.out.map(x => `<div class="rounded-xl bg-neutral-800 border border-neutral-600 px-3 py-2 big text-lg">${x.d >= 10 ? '💵' : '🪙'} $${x.d} × ${x.n}</div>`).join('')}</div>` : ''}
+    <button class="btn btn-primary w-full mt-3 text-lg" style="min-height:60px" data-act="codConfirm" ${owed && paid >= owed ? '' : 'disabled style="opacity:.4;min-height:60px"'}>✔ 確認收款 ${owed ? '+' + money(owed / 10) : ''}</button>
+  </section>`;
+  if (c.log.length) h += `<h2 class="font-extrabold mb-2">🧾 今更收款（${c.log.length}）</h2><div class="grid gap-2">${c.log.slice().reverse().slice(0, 10).map(l => `
+    <div class="card flex justify-between items-center"><div><b>${money(l.owed)}</b> <span class="lbl">${new Date(l.t).toLocaleTimeString('zh-HK', { hour: '2-digit', minute: '2-digit' })} · 客付 ${money(l.paid)} · 找 ${money(l.paid - l.owed)}</span></div>
+    <button class="btn btn-sm btn-ghost" data-act="codUndo" data-id="${l.id}">撤銷</button></div>`).join('')}</div>`;
+  return h;
+}
+
+/* ================= 更份鬧鐘 ================= */
+function shiftTimes(sh) {
+  const s = new Date(`${sh.date}T${sh.start}`).getTime();
+  let e = new Date(`${sh.date}T${sh.end}`).getTime();
+  if (e <= s) e += 86400000;
+  return { s, e };
+}
+function conflicts(sh) {
+  const a = shiftTimes(sh);
+  return S.shifts.filter(o => o.id !== sh.id).filter(o => { const b = shiftTimes(o); return a.s < b.e && b.s < a.e; });
+}
+function viewAlarm() {
+  const now = Date.now(), perm = 'Notification' in window ? Notification.permission : 'unsupported';
+  const list = S.shifts.slice().sort((a, b) => shiftTimes(a).s - shiftTimes(b).s);
+  const up = list.filter(x => shiftTimes(x).e > now), past = list.filter(x => shiftTimes(x).e <= now);
+  const ad = S.alarmDefaults;
+  let h = '';
+  if (perm !== 'granted') h += `<section class="card mb-3 border-amber-500"><div class="font-bold mb-2">🔔 ${perm === 'denied' ? '通知已被封鎖，請喺瀏覽器／系統設定開啟' : perm === 'unsupported' ? '此瀏覽器不支援通知（仍會顯示畫面提示）' : '需要開啟通知權限先會提醒你'}</div>
+    ${perm === 'default' ? '<button class="btn btn-warn w-full" data-act="askNotif">啟用通知</button>' : ''}</section>`;
+  h += `<section class="card mb-3"><div class="font-extrabold mb-2">➕ 新增更份</div>
+    <div class="flex flex-wrap gap-2 mb-2">${S.platforms.map(p => `<button class="chip justify-center ${S.pick.platform === p ? 'on' : ''}" data-act="pickPlatform" data-v="${p}">${esc(p)}</button>`).join('')}</div>
+    <div class="grid grid-cols-2 gap-2 mb-2">
+      <div><div class="lbl">日期</div><input id="shDate" type="date" class="inp" value="${todayStr()}"></div>
+      <div><div class="lbl">區域</div><select id="shDist" class="inp">${S.districts.map(x => `<option ${x === S.pick.district ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select></div>
+      <div><div class="lbl">開始</div><input id="shStart" type="time" class="inp" value="18:00"></div>
+      <div><div class="lbl">結束</div><input id="shEnd" type="time" class="inp" value="23:00"></div>
+      <div><div class="lbl">提前幾多分鐘出門提示</div><input id="shLeave" type="number" inputmode="numeric" class="inp" value="${ad.leaveMin}"></div>
+      <div><div class="lbl">搶更前幾多分鐘提醒</div><input id="shBookRem" type="number" inputmode="numeric" class="inp" value="${ad.bookRemind}"></div>
+    </div>
+    <div class="lbl">搶更時間（平台開放排更時間，可留空）</div><input id="shBook" type="datetime-local" class="inp mb-3">
+    <button class="btn btn-primary w-full" data-act="addShift">儲存更份</button></section>`;
+  h += `<h2 class="font-extrabold mb-2">📅 即將更份（${up.length}）</h2>`;
+  h += up.length ? `<div class="grid gap-2 mb-3">${up.map(shiftCard).join('')}</div>` : `<div class="card text-neutral-400 text-center mb-3">暫無更份</div>`;
+  if (past.length) h += `<button class="btn btn-ghost w-full mb-2" data-act="togglePast">${ui.showPast ? '隱藏' : '顯示'}已過期（${past.length}）</button>${ui.showPast ? `<div class="grid gap-2 mb-3 opacity-60">${past.map(shiftCard).join('')}</div><button class="btn btn-sm w-full" data-act="clearPast">清除全部過期</button>` : ''}`;
+  h += `<p class="text-xs text-neutral-500 mt-3">⚠️ 網頁版提醒需 App 於背景運作；iOS 需先「加入主畫面」並允許通知。App 被系統完全關閉時未必能準時提醒，建議同時設定手機鬧鐘。</p>`;
+  return h;
+}
+function shiftCard(sh) {
+  const { s, e } = shiftTimes(sh), cf = conflicts(sh);
+  const leaveTs = s - sh.leaveMin * 60000;
+  const book = sh.bookAt ? new Date(sh.bookAt).getTime() : null;
+  return `<div class="card ${cf.length ? 'border-red-500 border-2' : ''}" style="${cf.length ? '' : 'border-left:5px solid ' + PCOLOR[sh.platform]}">
+    <div class="flex justify-between"><div>${pdot(sh.platform)} <b>${esc(sh.platform)}</b> · ${esc(sh.district)}</div>
+      <button class="btn btn-sm btn-ghost" data-act="delShift" data-id="${sh.id}">🗑</button></div>
+    <div class="big text-xl">${sh.date} ${sh.start}–${sh.end}</div>
+    <div class="text-sm text-neutral-400">出門提示 ${new Date(leaveTs).toLocaleString('zh-HK', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}（提前 ${sh.leaveMin} 分）</div>
+    <div class="text-sm text-green-400 big" data-cd="${s}" data-end="${e}">--</div>
+    ${book ? `<div class="text-sm text-amber-400">⏰ 搶更 ${new Date(book).toLocaleString('zh-HK', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}（前 ${sh.bookRemind} 分提醒）· <span class="big" data-cd-book="${book}">--</span></div>` : ''}
+    ${cf.length ? `<div class="mt-2 rounded-xl bg-red-950 border border-red-500 text-red-300 p-2 text-sm font-bold">⚠️ 撞更！與 ${cf.map(o => `${esc(o.platform)} ${o.date} ${o.start}–${o.end}`).join('、')} 重疊</div>` : ''}
+  </div>`;
+}
+function updateCountdowns() {
+  const now = Date.now();
+  document.querySelectorAll('[data-cd]').forEach(el => {
+    const s = +el.dataset.cd, e = +el.dataset.end;
+    el.textContent = now >= e ? '已結束' : now >= s ? '🟢 進行中' : '距離開工 ' + fmtDur(s - now);
+  });
+  document.querySelectorAll('[data-cd-book]').forEach(el => {
+    const b = +el.dataset.cdBook; el.textContent = now >= b ? '已開搶' : '倒數 ' + fmtDur(b - now);
+  });
+}
+/* ---- notifications ---- */
+async function notify(title, body, tag) {
+  toast('🔔 ' + title + '：' + body, 8000);
+  if (navigator.vibrate) navigator.vibrate([300, 150, 300, 150, 600]);
+  if (!('Notification' in window) || Notification.permission !== 'granted') return;
+  const opts = { body, tag, icon: 'icons/icon-192.png', badge: 'icons/icon-192.png', requireInteraction: true, vibrate: [300, 150, 300] };
+  try {
+    const reg = 'serviceWorker' in navigator ? await navigator.serviceWorker.getRegistration() : null;
+    if (reg) reg.showNotification(title, opts); else new Notification(title, opts);
+  } catch (e) { try { new Notification(title, opts); } catch (_) { } }
+}
+function checkAlarms() {
+  const now = Date.now(); let changed = false;
+  for (const sh of S.shifts) {
+    sh.fired = sh.fired || {};
+    const { s } = shiftTimes(sh), leaveTs = s - sh.leaveMin * 60000;
+    const fire = (k, t, title, body) => {
+      if (sh.fired[k] || now < t) return;
+      sh.fired[k] = true; changed = true;
+      if (now - t < 10 * 60000) notify(title, body, sh.id + k); // 錯過太耐就靜默略過
+    };
+    fire('leave', leaveTs, `🚶 出門啦！${sh.platform}`, `${sh.start} 開工（${sh.district}），而家要出門，仲有 ${sh.leaveMin} 分鐘。`);
+    if (sh.bookAt) {
+      const b = new Date(sh.bookAt).getTime();
+      fire('book', b - sh.bookRemind * 60000, `⏰ 搶更倒數 ${sh.platform}`, `${sh.bookRemind} 分鐘後開搶 ${sh.date} ${sh.start}–${sh.end}（${sh.district}）。`);
+    }
+    fire('start', s, `🟢 開工時間 ${sh.platform}`, `${sh.district} 更份而家開始。`);
+  }
+  if (changed) save();
+}
+
+/* ================= Modal (settings) ================= */
+function renderModal() {
+  const m = $('#modal');
+  if (!ui.modal) { m.innerHTML = ''; return; }
+  m.innerHTML = `<div class="fixed inset-0 z-40 bg-black/80 flex items-end justify-center" data-act="closeModal">
+    <div class="w-full max-w-xl bg-neutral-900 rounded-t-3xl p-4 max-h-[88vh] overflow-y-auto" onclick="event.stopPropagation()">
+      <div class="flex justify-between items-center mb-3"><b class="text-lg">⚙️ 設定與備份</b><button class="btn btn-sm" data-act="closeModal">✕ 關閉</button></div>
+      <div class="font-bold mb-2">💾 資料備份（JSON）</div>
+      <div class="grid grid-cols-2 gap-2 mb-4"><button class="btn btn-primary" data-act="exportData">⬇ 匯出備份</button><button class="btn" data-act="importData">⬆ 匯入備份</button></div>
+      <div class="font-bold mb-2">🏙️ 地區管理</div>
+      <div class="flex flex-wrap gap-2 mb-2">${S.districts.map(x => `<button class="chip" data-act="delDistrict" data-v="${esc(x)}">${esc(x)} ✕</button>`).join('')}</div>
+      <button class="btn w-full mb-4" data-act="addDistrict">＋新增地區</button>
+      <div class="font-bold mb-2">🛵 平台與錢包負數上限（HK$）</div>
+      <div class="grid gap-2 mb-2">${S.platforms.map(p => `<div class="flex items-end gap-2"><div class="flex-1"><div class="lbl">${esc(p)}</div><input class="inp" type="number" inputmode="numeric" data-limit="${esc(p)}" value="${S.cod.limits[p]}"></div><button class="btn btn-ghost" data-act="delPlatform" data-v="${esc(p)}">✕</button></div>`).join('')}</div>
+      <button class="btn w-full mb-4" data-act="addPlatform">＋新增自訂平台</button>
+      <button class="btn btn-danger w-full" data-act="resetAll">🗑 清除全部資料</button>
+    </div></div>`;
+}
+
+/* ================= Actions ================= */
+const A = {
+  tab: el => { S.tab = el.dataset.id; save(); render(); window.scrollTo(0, 0); },
+  openSettings: () => { ui.modal = true; renderModal(); },
+  closeModal: () => { ui.modal = false; renderModal(); },
+  pickPlatform: el => { S.pick.platform = el.dataset.v; save(); keepScrollRender(); },
+  pickDistrict: el => { S.pick.district = el.dataset.v; save(); render(); },
+  navDistrict: el => { S.pick.navArea = el.dataset.v; save(); render(); },
+  navRegion: el => {
+    const r = el.dataset.v, list = r === '自訂' ? customAreas() : AREAS.filter(x => x.region === r).map(x => x.name);
+    if (list.length) { S.pick.navArea = list[0]; save(); render(); }
+  },
+  nearMe: () => {
+    if (!navigator.geolocation) return toast('此裝置不支援定位');
+    navigator.geolocation.getCurrentPosition(p => window.open(`https://www.google.com/maps/search/港鐵站/@${p.coords.latitude},${p.coords.longitude},16z`, '_blank'), () => toast('未能取得位置，請允許定位權限'), { timeout: 10000 });
+  },
+  addDistrict: () => {
+    const n = (prompt('輸入自訂地區名稱') || '').trim();
+    if (!n) return; if (!S.districts.includes(n)) S.districts.push(n);
+    S.pick.district = n; save(); render();
+  },
+  delDistrict: el => {
+    if (S.districts.length <= 1) return toast('至少保留一個地區');
+    S.districts = S.districts.filter(x => x !== el.dataset.v);
+    if (!S.districts.includes(S.pick.district)) S.pick.district = S.districts[0];
+    save(); render();
+  },
+  startShift: () => {
+    S.session = { start: Date.now(), platform: S.pick.platform, district: S.pick.district, income: 0, orders: 0, fare: 0 };
+    save(); render();
+  },
+  addOrder: () => {
+    const v = parseFloat($('#orderAmt').value);
+    if (isNaN(v) || v < 0) return toast('請輸入該單收入');
+    S.session.income = r2(S.session.income + v); S.session.orders++; save(); render();
+  },
+  undoOrder: () => { if (S.session.orders > 0) { S.session.orders--; save(); render(); } },
+  addFare: el => { S.session.fare = r2(S.session.fare + +el.dataset.v); save(); render(); },
+  endShift: () => {
+    const s = S.session, ms = Date.now() - s.start;
+    if (!confirm(`確定收工？\n時間 ${fmtDur(ms)}\n淨收入 ${money(s.income - s.fare)}`)) return;
+    S.history.push({ id: uid(), ...s, end: Date.now(), ms });
+    S.session = null; save(); render(); toast('✅ 已記錄今更');
+  },
+  delHistory: el => { if (confirm('刪除此記錄？')) { S.history = S.history.filter(r => r.id !== el.dataset.id); save(); render(); } },
+  /* BUS & PLATFORM actions */
+  busOne: el => { const d = findDef(el.dataset.k); if (d) busQuery(d); },
+  busGroup: el => { const a = areaOf(el.dataset.d); if (a && a.groups[+el.dataset.g]) presetDefs(a, +el.dataset.g).forEach(busQuery); },
+  busFavAll: () => favDefs().forEach(busQuery),
+  busDelFav: el => { S.bus.favs = S.bus.favs.filter(f => f.key !== el.dataset.k); save(); renderBus(); },
+  busLoad: async () => {
+    const co = $('#busCo').value, route = $('#busRoute').value.trim().toUpperCase();
+    if (!route) return toast('請輸入路線號');
+    ui.picker = { loading: true }; renderBus();
+    try { const rg = ($('#busReg') || {}).value; ui.picker = { dirs: await loadRoute(co, route, rg ? [rg] : undefined), sel: 0 }; }
+    catch (e) { ui.picker = { err: e.message === 'Failed to fetch' ? '網絡錯誤，請檢查連線' : e.message }; }
+    renderBus();
+  },
+  busDir: el => { ui.picker.sel = +el.dataset.i; renderBus(); },
+  busQ: el => { const d = ui.picker.dirs[ui.picker.sel || 0]; const e = entryFrom(d, d.stops[+el.dataset.i]); busQuery({ key: e.key, co: e.co, route: e.route, resolved: e }); },
+  busFav: el => {
+    const d = ui.picker.dirs[ui.picker.sel || 0]; const e = entryFrom(d, d.stops[+el.dataset.i]);
+    if (S.bus.favs.some(f => f.key === e.key)) return toast('已收藏');
+    S.bus.favs.push(e); save(); renderBus(); toast('⭐ 已收藏 ' + e.route + ' ' + e.stopName);
+  },
+  addPlatform: () => {
+    const n = (prompt('輸入新平台名稱') || '').trim(); if (!n) return;
+    if (S.platforms.includes(n)) return toast('平台已存在');
+    const l = parseFloat(prompt(`${n} 錢包負數上限（HK$）`, '600')) || 600;
+    S.platforms.push(n); S.cod.limits[n] = l; save(); render();
+  },
+  delPlatform: el => {
+    if (S.platforms.length <= 1) return toast('至少保留一個平台');
+    if (!confirm(`刪除平台「${el.dataset.v}」？（歷史記錄保留）`)) return;
+    S.platforms = S.platforms.filter(x => x !== el.dataset.v); sanitize(S); save(); render();
+  },
+  /* COD */
+  codPlatform: el => { S.cod.platform = el.dataset.v; save(); render(); },
+  codField: el => { ui.field = el.dataset.v; render(); },
+  codKey: el => {
+    const k = el.dataset.v; let v = ui[ui.field];
+    if (k === '⌫') v = v.slice(0, -1);
+    else if (k === '.') { if (!v.includes('.')) v = (v || '0') + '.'; }
+    else { if (v.includes('.') && v.split('.')[1].length >= 1) return; if (v.length < 7) v = v === '0' ? k : v + k; }
+    ui[ui.field] = v; render();
+  },
+  codQuick: el => {
+    const v = el.dataset.v;
+    if (v === 'exact') ui.paid = ui.owed; else ui.paid = String(v);
+    render();
+  },
+  codClear: () => { ui.owed = ''; ui.paid = ''; ui.field = 'owed'; render(); },
+  codConfirm: () => {
+    const owed = toTenths(ui.owed) / 10, paid = toTenths(ui.paid) / 10;
+    if (!owed || paid < owed) return;
+    S.cod.total = r2(S.cod.total + owed);
+    S.cod.log.push({ id: uid(), t: Date.now(), owed, paid, platform: S.cod.platform });
+    const lim = S.cod.limits[S.cod.platform];
+    ui.owed = ui.paid = ''; ui.field = 'owed'; save(); render();
+    if (navigator.vibrate) navigator.vibrate(80);
+    if (S.cod.total >= lim) toast('🚨 現金已超過上限！請盡快交現金', 6000);
+    else if (S.cod.total >= lim * 0.8) toast('⚠️ 現金接近上限', 5000);
+    else toast('✅ 已收款 ' + money(owed));
+  },
+  codUndo: el => { const l = S.cod.log.find(x => x.id === el.dataset.id); if (!l) return; S.cod.total = Math.max(0, r2(S.cod.total - l.owed)); S.cod.log = S.cod.log.filter(x => x !== l); save(); render(); },
+  codSettle: () => { if (confirm('確認已交現金？累計將清零（保留收款記錄於本更重置）')) { S.cod.total = 0; S.cod.log = []; save(); render(); } },
+  codLimit: () => {
+    const p = S.cod.platform, v = parseFloat(prompt(`${p} 錢包負數上限（HK$）`, S.cod.limits[p]));
+    if (v > 0) { S.cod.limits[p] = v; save(); render(); }
+  },
+  /* alarm */
+  askNotif: async () => { if ('Notification' in window) { await Notification.requestPermission(); render(); } },
+  addShift: () => {
+    const g = id => $(id).value;
+    const sh = { id: uid(), platform: S.pick.platform, date: g('#shDate'), start: g('#shStart'), end: g('#shEnd'), district: g('#shDist'),
+      leaveMin: Math.max(0, parseInt(g('#shLeave')) || 0), bookRemind: Math.max(0, parseInt(g('#shBookRem')) || 0), bookAt: g('#shBook') || null, fired: {} };
+    if (!sh.date || !sh.start || !sh.end) return toast('請填寫日期及時間');
+    S.alarmDefaults = { leaveMin: sh.leaveMin, bookRemind: sh.bookRemind };
+    const cf = conflicts(sh);
+    S.shifts.push(sh); save(); render();
+    if (cf.length) toast(`⚠️ 撞更！與 ${cf.map(o => o.platform + ' ' + o.start + '–' + o.end).join('、')} 重疊`, 7000); else toast('✅ 已新增更份');
+    if ('Notification' in window && Notification.permission === 'default') toast('記得按「啟用通知」先收到提醒');
+  },
+  delShift: el => { S.shifts = S.shifts.filter(x => x.id !== el.dataset.id); save(); render(); },
+  togglePast: () => { ui.showPast = !ui.showPast; render(); },
+  clearPast: () => { const n = Date.now(); S.shifts = S.shifts.filter(x => shiftTimes(x).e > n); save(); render(); },
+  /* backup */
+  exportData: () => {
+    const blob = new Blob([JSON.stringify({ app: 'hk-walker-copilot', exportedAt: new Date().toISOString(), data: S }, null, 2)], { type: 'application/json' });
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `hk-walker-backup-${todayStr()}.json`; a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 2000); toast('已匯出備份');
+  },
+  importData: () => $('#importFile').click(),
+  resetAll: () => { if (confirm('確定清除全部資料？此動作無法復原（建議先匯出備份）')) { localStorage.removeItem(KEY); S = defaults(); ui.modal = false; render(); } }
+};
+function keepScrollRender() { const y = window.scrollY; render(); window.scrollTo(0, y); }
+
+document.addEventListener('click', e => {
+  const el = e.target.closest('[data-act]');
+  if (!el || el.disabled) return;
+  if (el.dataset.act === 'closeModal' && e.target !== el && !e.target.closest('button')) return;
+  const f = A[el.dataset.act]; if (f) f(el);
+});
+document.addEventListener('input', e => {
+  const t = e.target;
+  if (t.dataset.field && S.session) { S.session[t.dataset.field] = parseFloat(t.value) || 0; save(); updateLive(); }
+});
+document.addEventListener('change', e => {
+  const t = e.target;
+  if (t.dataset.nav === 'area') { S.pick.navArea = t.value; save(); render(); return; }
+  if (t.dataset.limit) { const v = parseFloat(t.value); if (v > 0) { S.cod.limits[t.dataset.limit] = v; save(); toast('已更新上限'); } }
+});
+$('#importFile').addEventListener('change', e => {
+  const f = e.target.files[0]; if (!f) return;
+  const rd = new FileReader();
+  rd.onload = () => {
+    try {
+      const j = JSON.parse(rd.result), d = j.data || j;
+      if (typeof d !== 'object' || !('history' in d || 'shifts' in d || 'cod' in d)) throw 0;
+      if (!confirm('匯入會覆蓋現有資料，確定？')) return;
+      S = sanitize(merge(defaults(), d)); save(); ui.modal = false; render(); toast('✅ 匯入成功');
+    } catch (_) { toast('❌ 檔案格式不正確'); }
+    e.target.value = '';
+  };
+  rd.readAsText(f);
+});
+
+/* ---------- boot ---------- */
+render();
+setInterval(() => { updateLive(); updateCountdowns(); }, 1000);
+setInterval(checkAlarms, 10000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { checkAlarms(); updateLive(); } });
+checkAlarms();
+if ('serviceWorker' in navigator) window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => { }));

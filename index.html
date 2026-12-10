@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="zh-HK">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<title>HK Walker Copilot 香港步兵全能助手</title>
+<meta name="theme-color" content="#0a0a0a">
+<meta name="description" content="香港外賣步兵全能助手：實質時薪、COD 找續、搶更鬧鐘">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="HK Walker">
+<script src="https://cdn.tailwindcss.com"></script>
+<style>
+  html,body{background:#0a0a0a;color:#f5f5f5;-webkit-tap-highlight-color:transparent;overscroll-behavior:none}
+  body{font-family:system-ui,-apple-system,"Noto Sans TC","PingFang HK","Microsoft JhengHei",sans-serif}
+  .btn{min-height:48px;padding:0 16px;border-radius:14px;font-weight:700;display:inline-flex;align-items:center;justify-content:center;gap:6px;background:#262626;color:#f5f5f5;border:1px solid #404040;user-select:none;transition:transform .05s}
+  .btn:active{transform:scale(.96)}
+  .btn-primary{background:#22c55e;color:#04210f;border-color:#22c55e}
+  .btn-danger{background:#ef4444;color:#fff;border-color:#ef4444}
+  .btn-warn{background:#f59e0b;color:#1a1000;border-color:#f59e0b}
+  .btn-ghost{background:transparent}
+  .btn-sm{min-height:48px;padding:0 12px;font-size:14px}
+  .card{background:#171717;border:1px solid #2a2a2a;border-radius:18px;padding:14px}
+  .inp{min-height:48px;width:100%;background:#0f0f0f;border:1px solid #404040;border-radius:12px;padding:0 12px;color:#fff;font-size:18px;font-weight:600}
+  .inp:focus{outline:2px solid #22c55e;border-color:#22c55e}
+  .chip{min-height:48px;padding:0 14px;border-radius:999px;background:#1f1f1f;border:1px solid #404040;font-weight:600;display:inline-flex;align-items:center}
+  .chip.on{background:#22c55e;color:#04210f;border-color:#22c55e}
+  .key{min-height:60px;font-size:26px;font-weight:800;border-radius:14px;background:#262626;border:1px solid #404040}
+  .key:active{background:#3a3a3a}
+  .lbl{font-size:12px;color:#a3a3a3;font-weight:600}
+  .big{font-variant-numeric:tabular-nums;font-weight:800}
+  .navbtn{min-height:56px;flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;font-size:11px;color:#8a8a8a;font-weight:700;gap:2px}
+  .navbtn.on{color:#22c55e}
+  .navbtn svg{width:24px;height:24px}
+  @keyframes pulse2{0%,100%{box-shadow:0 0 0 0 rgba(239,68,68,.7)}50%{box-shadow:0 0 0 10px rgba(239,68,68,0)}}
+  .alarm{animation:pulse2 1.2s infinite}
+  #nav{padding-bottom:env(safe-area-inset-bottom)}
+  header{padding-top:env(safe-area-inset-top)}
+  main{padding-bottom:calc(88px + env(safe-area-inset-bottom))}
+  select.inp{appearance:none}
+</style>
+</head>
+<body>
+<header class="sticky top-0 z-30 bg-black/90 backdrop-blur border-b border-neutral-800">
+  <div class="flex items-center justify-between px-4 h-14">
+    <div class="font-extrabold text-lg">🚶 HK Walker <span class="text-green-500">Copilot</span></div>
+    <button class="btn btn-ghost btn-sm" data-act="openSettings" aria-label="設定">⚙️ 設定</button>
+  </div>
+</header>
+<main id="app" class="px-3 pt-3 max-w-xl mx-auto"></main>
+<nav id="nav" class="fixed bottom-0 inset-x-0 z-30 bg-black border-t border-neutral-800 flex max-w-xl mx-auto"></nav>
+<div id="toast" class="fixed top-16 inset-x-0 z-50 px-3 pointer-events-none flex flex-col gap-2 items-center"></div>
+<div id="modal"></div>
+<input type="file" id="importFile" accept="application/json,.json" class="hidden">
+<script src="app.js?v=3"></script>
+</body>
+</html>
