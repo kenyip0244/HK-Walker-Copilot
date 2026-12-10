@@ -1034,13 +1034,16 @@ const A = {
   destSearch: async () => {
     const q = ($('#destQ') || {}).value; if (!q || !q.trim()) return toast('請輸入目的地');
     ui.dest = { loading: true }; $('#destBox').innerHTML = destHtml();
+    if (!ui.pos) ui.gpsTry = trySilentGps(); // 背景靜默嘗試獲取一次 GPS（3000ms 超時）
     try { const a = areaOf(curArea()); ui.dest = { list: await smartSearch(q.trim(), a && a.c, 8) }; }
     catch (e) { ui.dest = { err: errMsg(e, '暫時未能搜尋地址，請檢查網絡後重試') }; }
     const b = $('#destBox'); if (b) b.innerHTML = destHtml();
   },
-  destPick: el => {
+  destPick: async el => {
     const to = ui.dest.list[+el.dataset.i]; ui.dest = null; $('#destBox').innerHTML = '';
-    analyze(posOrCenter(), to);
+    if (!ui.pos && ui.gpsTry) await ui.gpsTry;
+    const destArea = areaForDest(to);
+    analyze(posOrCenter(destArea), to);
     const h = $('#mapHost'); if (h) h.scrollIntoView({ behavior: 'smooth', block: 'start' });
   },
   analyzeCard: async el => {
@@ -1461,6 +1464,25 @@ function setFs(v) {
 }
 
 /* ---- GPS（MapLibre 3D 定位藍點）---- */
+function syncGpsMarker() {
+  if (!ui.map || !ui.pos) return;
+  const ll = [ui.pos.lng, ui.pos.lat];
+  if (!ui.me) {
+    const dot = document.createElement('div');
+    dot.style.cssText = 'width:18px;height:18px;border-radius:50%;background:#3b82f6;border:3px solid #fff;box-shadow:0 0 0 8px rgba(59,130,246,.32);pointer-events:none';
+    ui.me = new maplibregl.Marker({ element: dot }).setLngLat(ll).addTo(ui.map);
+  } else { ui.me.setLngLat(ll); }
+}
+function trySilentGps() {
+  if (ui.pos || !navigator.geolocation) return Promise.resolve(ui.pos || null);
+  return new Promise(resolve => {
+    navigator.geolocation.getCurrentPosition(p => {
+      ui.pos = { lat: p.coords.latitude, lng: p.coords.longitude, acc: p.coords.accuracy, name: '我的位置' };
+      syncGpsMarker();
+      resolve(ui.pos);
+    }, () => resolve(null), { enableHighAccuracy: true, maximumAge: 15000, timeout: 3000 });
+  });
+}
 function startGps(center) {
   if (!navigator.geolocation) return toast('此裝置不支援定位');
   if (center) ui.centerOnFix = true;
@@ -1468,13 +1490,8 @@ function startGps(center) {
   ui.watch = navigator.geolocation.watchPosition(p => {
     ui.pos = { lat: p.coords.latitude, lng: p.coords.longitude, acc: p.coords.accuracy, name: '我的位置' };
     if (!ui.map) return;
-    const ll = [ui.pos.lng, ui.pos.lat];
-    if (!ui.me) {
-      const dot = document.createElement('div');
-      dot.style.cssText = 'width:18px;height:18px;border-radius:50%;background:#3b82f6;border:3px solid #fff;box-shadow:0 0 0 8px rgba(59,130,246,.32);pointer-events:none';
-      ui.me = new maplibregl.Marker({ element: dot }).setLngLat(ll).addTo(ui.map);
-    } else { ui.me.setLngLat(ll); }
-    if (ui.centerOnFix) { ui.centerOnFix = false; ui.map.flyTo({ center: ll, zoom: 17, duration: 600 }); }
+    syncGpsMarker();
+    if (ui.centerOnFix) { ui.centerOnFix = false; ui.map.flyTo({ center: [ui.pos.lng, ui.pos.lat], zoom: 17, duration: 600 }); }
     if (ui.route && ui.route.status === 'done' && !ui.routeGpsShown) { ui.routeGpsShown = true; renderRoute(); }
   }, err => { ui.watch = null; toast('未能取得定位：' + (err.code === 1 ? '請允許定位權限' : err.message)); }, { enableHighAccuracy: true, maximumAge: 5000, timeout: 20000 });
 }
@@ -1855,9 +1872,10 @@ function updateMapInfo() {
   else if (r.steep) el.innerHTML = box('#991b1b', `⛰️ 預計上斜爬升 ${Math.round(r.rise)} 米，建議搭車 <button class="underline" data-act="mapBus">🚌 睇ETA</button>`);
   else el.innerHTML = box('#166534', `🟢 平路 · 步行 ${Math.round(r.dist)} 米 · 約 ${Math.max(1, Math.round(r.dist / 75))} 分鐘`);
 }
-function posOrCenter() {
+function posOrCenter(destArea) {
   if (ui.pos) return ui.pos;
-  const a = areaOf(curArea()); return a && a.c ? { lat: a.c[0], lng: a.c[1], name: '戰區中心 · ' + a.name, isEstimate: true } : { lat: 22.3193, lng: 114.1694, name: '旺角', isEstimate: true };
+  const a = (destArea && destArea.c) ? destArea : areaOf(curArea());
+  return a && a.c ? { lat: a.c[0], lng: a.c[1], name: '戰區中心 · ' + a.name, isEstimate: true } : { lat: 22.3193, lng: 114.1694, name: '旺角', isEstimate: true };
 }
 document.addEventListener('keydown', e => {
   if (e.key !== 'Enter') return;
