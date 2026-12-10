@@ -879,26 +879,31 @@ function checkAlarms() {
 function renderModal() {
   const m = $('#modal');
   if (!ui.modal) { m.innerHTML = ''; return; }
-  m.innerHTML = `<div class="fixed inset-0 z-40 bg-black/80 flex items-end justify-center" data-act="closeModal">
-    <div class="w-full max-w-xl bg-neutral-900 rounded-t-3xl p-4 max-h-[88vh] overflow-y-auto" onclick="event.stopPropagation()">
+  m.innerHTML = `<div class="fixed inset-0 z-50 flex items-end justify-center">
+    <div class="fixed inset-0 z-40 bg-black/80" data-act="closeModal" aria-label="關閉設定遮罩"></div>
+    <div class="relative z-50 w-full max-w-xl bg-neutral-900 border-t border-neutral-700 rounded-t-3xl p-4 max-h-[88vh] overflow-y-auto">
       <div class="flex justify-between items-center mb-3"><b class="text-lg">⚙️ 設定與備份</b><button class="btn btn-sm" data-act="closeModal">✕ 關閉</button></div>
       <div class="font-bold mb-2">💾 資料備份（JSON）</div>
       <div class="grid grid-cols-2 gap-2 mb-4"><button class="btn btn-primary" data-act="exportData">⬇ 匯出備份</button><button class="btn" data-act="importData">⬆ 匯入備份</button></div>
       <div class="font-bold mb-2">🏙️ 地區管理</div>
       <div class="flex flex-wrap gap-2 mb-2">${S.districts.map(x => `<button class="chip" data-act="delDistrict" data-v="${esc(x)}">${esc(x)} ✕</button>`).join('')}</div>
-      <button class="btn w-full mb-4" data-act="addDistrict">＋新增地區</button>
+      ${ui.addingDist
+        ? `<div class="flex gap-2 mb-4"><input id="newDistInp" class="inp" placeholder="輸入地區名稱，例如 啟德"><button class="btn btn-primary shrink-0" data-act="submitAddDist">確定</button><button class="btn btn-ghost shrink-0" data-act="toggleAddDist">取消</button></div>`
+        : `<button class="btn w-full mb-4" data-act="toggleAddDist">＋新增地區</button>`}
       <div class="font-bold mb-2">🛵 平台與錢包負數上限（HK$）</div>
-      <div class="grid gap-2 mb-2">${S.platforms.map(p => `<div class="flex items-end gap-2"><div class="flex-1"><div class="lbl">${esc(p)}</div><input class="inp" type="number" inputmode="numeric" data-limit="${esc(p)}" value="${S.cod.limits[p]}"></div><button class="btn btn-ghost" data-act="delPlatform" data-v="${esc(p)}">✕</button></div>`).join('')}</div>
-      <button class="btn w-full mb-4" data-act="addPlatform">＋新增自訂平台</button>
-      <button class="btn btn-danger w-full" data-act="resetAll">🗑 清除全部資料</button>
+      <div class="grid gap-2 mb-2">${S.platforms.map(p => `<div class="flex items-end gap-2"><div class="flex-1"><div class="lbl">${esc(p)}</div><input class="inp" type="number" inputmode="numeric" data-limit="${esc(p)}" value="${S.cod.limits[p]}"></div><button class="btn btn-ghost" data-act="delPlatform" data-v="${esc(p)}" aria-label="刪除平台 ${esc(p)}">✕</button></div>`).join('')}</div>
+      ${ui.addingPlat
+        ? `<div class="card mb-4 bg-neutral-950 border-neutral-700"><div class="grid grid-cols-3 gap-2 mb-2"><input id="newPlatName" class="inp col-span-2" placeholder="平台名稱"><input id="newPlatLim" class="inp" type="number" inputmode="numeric" value="600" placeholder="上限"></div><div class="grid grid-cols-2 gap-2"><button class="btn btn-primary" data-act="submitAddPlat">確定新增</button><button class="btn btn-ghost" data-act="toggleAddPlat">取消</button></div></div>`
+        : `<button class="btn w-full mb-4" data-act="toggleAddPlat">＋新增自訂平台</button>`}
+      <button class="btn btn-danger w-full" data-act="resetAll">${ui.confirmReset ? '⚠️ 再按一次確定清除全部資料' : '🗑 清除全部資料'}</button>
     </div></div>`;
 }
 
 /* ================= Actions ================= */
 const A = {
   tab: el => { S.tab = el.dataset.id; save(); render(); window.scrollTo(0, 0); },
-  openSettings: () => { ui.modal = true; renderModal(); },
-  closeModal: () => { ui.modal = false; renderModal(); },
+  openSettings: () => { ui.modal = true; ui.confirmReset = false; renderModal(); },
+  closeModal: () => { ui.modal = false; ui.addingDist = false; ui.addingPlat = false; ui.confirmReset = false; renderModal(); },
   pickPlatform: el => { S.pick.platform = el.dataset.v; save(); keepScrollRender(); },
   pickDistrict: el => { S.pick.district = el.dataset.v; save(); render(); },
   navDistrict: el => { S.pick.navArea = el.dataset.v; save(); render(); },
@@ -910,16 +915,20 @@ const A = {
     if (!navigator.geolocation) return toast('此裝置不支援定位');
     navigator.geolocation.getCurrentPosition(p => window.open(`https://www.google.com/maps/search/港鐵站/@${p.coords.latitude},${p.coords.longitude},16z`, '_blank'), () => toast('未能取得位置，請允許定位權限'), { timeout: 10000 });
   },
-  addDistrict: () => {
-    const n = (prompt('輸入自訂地區名稱') || '').trim();
-    if (!n) return; if (!S.districts.includes(n)) S.districts.push(n);
-    S.pick.district = n; save(); render();
+  addDistrict: () => { ui.modal = true; ui.addingDist = true; renderModal(); setTimeout(() => { const i = $('#newDistInp'); if (i) i.focus(); }, 40); },
+  toggleAddDist: () => { ui.addingDist = !ui.addingDist; renderModal(); if (ui.addingDist) setTimeout(() => { const i = $('#newDistInp'); if (i) i.focus(); }, 40); },
+  submitAddDist: () => {
+    const n = (($('#newDistInp') || {}).value || '').trim();
+    if (!n) return toast('請輸入地區名稱');
+    if (!S.districts.includes(n)) S.districts.push(n);
+    S.pick.district = n; ui.addingDist = false; save(); render(); toast('✅ 已新增地區：' + n);
   },
   delDistrict: el => {
     if (S.districts.length <= 1) return toast('至少保留一個地區');
-    S.districts = S.districts.filter(x => x !== el.dataset.v);
+    const name = el.dataset.v;
+    S.districts = S.districts.filter(x => x !== name);
     if (!S.districts.includes(S.pick.district)) S.pick.district = S.districts[0];
-    save(); render();
+    save(); render(); toast('已移除地區：' + name);
   },
   startShift: () => {
     S.session = { start: Date.now(), platform: S.pick.platform, district: S.pick.district, income: 0, orders: 0, fare: 0 };
@@ -1014,16 +1023,18 @@ const A = {
     if (S.bus.favs.some(f => f.key === e.key)) return toast('已收藏');
     S.bus.favs.push(e); save(); renderBus(); toast('⭐ 已收藏 ' + e.route + ' ' + e.stopName);
   },
-  addPlatform: () => {
-    const n = (prompt('輸入新平台名稱') || '').trim(); if (!n) return;
+  toggleAddPlat: () => { ui.addingPlat = !ui.addingPlat; renderModal(); if (ui.addingPlat) setTimeout(() => { const i = $('#newPlatName'); if (i) i.focus(); }, 40); },
+  submitAddPlat: () => {
+    const n = (($('#newPlatName') || {}).value || '').trim();
+    if (!n) return toast('請輸入平台名稱');
     if (S.platforms.includes(n)) return toast('平台已存在');
-    const l = parseFloat(prompt(`${n} 錢包負數上限（HK$）`, '600')) || 600;
-    S.platforms.push(n); S.cod.limits[n] = l; save(); render();
+    const l = parseFloat(($('#newPlatLim') || {}).value) || 600;
+    S.platforms.push(n); S.cod.limits[n] = l; ui.addingPlat = false; save(); render(); toast('✅ 已新增平台：' + n);
   },
   delPlatform: el => {
     if (S.platforms.length <= 1) return toast('至少保留一個平台');
-    if (!confirm(`刪除平台「${el.dataset.v}」？（歷史記錄保留）`)) return;
-    S.platforms = S.platforms.filter(x => x !== el.dataset.v); sanitize(S); save(); render();
+    const p = el.dataset.v;
+    S.platforms = S.platforms.filter(x => x !== p); sanitize(S); save(); render(); toast('已刪除平台：' + p + '（歷史記錄保留）');
   },
   /* COD */
   codPlatform: el => { S.cod.platform = el.dataset.v; save(); render(); },
@@ -1087,14 +1098,16 @@ const A = {
     setTimeout(() => URL.revokeObjectURL(a.href), 2000); toast('已匯出備份');
   },
   importData: () => $('#importFile').click(),
-  resetAll: () => { if (confirm('確定清除全部資料？此動作無法復原（建議先匯出備份）')) { localStorage.removeItem(KEY); S = defaults(); ui.modal = false; render(); } }
+  resetAll: () => {
+    if (!ui.confirmReset) { ui.confirmReset = true; renderModal(); toast('⚠️ 再按一次紅色按鈕即清除全部資料（無法復原）', 5000); return; }
+    localStorage.removeItem(KEY); S = defaults(); ui.modal = false; ui.confirmReset = false; render(); toast('🗑 已清除全部資料');
+  }
 };
 function keepScrollRender() { const y = window.scrollY; render(); window.scrollTo(0, y); }
 
 document.addEventListener('click', e => {
   const el = e.target.closest('[data-act]');
   if (!el || el.disabled) return;
-  if (el.dataset.act === 'closeModal' && e.target !== el && !e.target.closest('button')) return;
   const f = A[el.dataset.act]; if (f) f(el);
 });
 document.addEventListener('input', e => {
@@ -1734,7 +1747,12 @@ function posOrCenter() {
   if (ui.pos) return ui.pos;
   const a = areaOf(curArea()); return a && a.c ? { lat: a.c[0], lng: a.c[1], name: '戰區中心 · ' + a.name } : { lat: 22.3193, lng: 114.1694, name: '旺角' };
 }
-document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.id === 'destQ') A.destSearch(); });
+document.addEventListener('keydown', e => {
+  if (e.key !== 'Enter') return;
+  if (e.target.id === 'destQ') A.destSearch();
+  else if (e.target.id === 'newDistInp') A.submitAddDist();
+  else if (e.target.id === 'newPlatName' || e.target.id === 'newPlatLim') A.submitAddPlat();
+});
 
 /* ---------- boot ---------- */
 render();
