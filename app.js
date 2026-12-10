@@ -75,6 +75,8 @@ const isLightTheme = () => S.theme === 'light' || (S.theme === 'system' && !!(_m
 function applyTheme(syncMap = false) {
   const light = isLightTheme();
   document.documentElement.dataset.theme = light ? 'light' : 'dark';
+  document.documentElement.classList.toggle('light-theme', light);
+  if (document.body) document.body.classList.toggle('light-theme', light);
   const meta = document.querySelector('meta[name="theme-color"]');
   if (meta) meta.content = light ? '#F4F5F7' : '#0a0a0a';
   const qb = $('#themeQuickBtn');
@@ -1166,7 +1168,8 @@ const A = {
 function keepScrollRender() { const y = window.scrollY; render(); window.scrollTo(0, y); }
 
 document.addEventListener('click', e => {
-  const el = e.target.closest('[data-act]');
+  const tgt = e.target instanceof Element ? e.target : (e.target && e.target.parentElement);
+  const el = tgt && tgt.closest('[data-act]');
   if (!el || el.disabled) return;
   const f = A[el.dataset.act]; if (f) f(el);
 });
