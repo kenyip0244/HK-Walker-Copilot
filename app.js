@@ -19,13 +19,14 @@ const defaults = () => ({
   tab: 'earn',
   districts: [...DEFAULT_DISTRICTS],
   platforms: ['foodpanda', 'KeeTa'],
-  bus: { favs: [], cache: {} },
-  pick: { platform: 'foodpanda', district: DEFAULT_DISTRICTS[0] },
+  bus: { favs: [], cache: {}, cacheV: 4 },
+  pick: { platform: 'foodpanda', district: DEFAULT_DISTRICTS[0], baseMap: 'carto', layers: { cool: false, cover: true, lift: false, steps: false } },
   session: null, // {start, platform, district, income, orders, fare}
   history: [],
   cod: { total: 0, platform: 'foodpanda', limits: { foodpanda: 600, KeeTa: 600 }, log: [] },
   shifts: [],
-  alarmDefaults: { leaveMin: 30, bookRemind: 5 }
+  alarmDefaults: { leaveMin: 30, bookRemind: 5 },
+  weeklyGrab: { enabled: true, day: 3, time: '21:00', remindMin: 5, fired: {} }
 });
 
 let S = load();
@@ -48,10 +49,17 @@ function merge(base, extra) {
 }
 function sanitize(s) {
   if (!Array.isArray(s.platforms) || !s.platforms.length) s.platforms = ['foodpanda', 'KeeTa'];
-  if (!s.bus || typeof s.bus !== 'object') s.bus = { favs: [], cache: {} };
+  if (!s.bus || typeof s.bus !== 'object') s.bus = { favs: [], cache: {}, cacheV: 4 };
   if (!Array.isArray(s.bus.favs)) s.bus.favs = [];
   if (!s.bus.cache) s.bus.cache = {};
-  if (s.bus.cacheV !== 3) { s.bus.cache = {}; s.bus.cacheV = 3; } // 預設庫更新：清除舊配對快取
+  if (s.bus.cacheV !== 4) { s.bus.cache = {}; s.bus.cacheV = 4; } // 34區預設庫更新：清除舊配對快取
+  if (!s.pick.layers || typeof s.pick.layers !== 'object') s.pick.layers = { cool: false, cover: true, lift: false, steps: false };
+  if (s.pick.baseMap !== 'osm') s.pick.baseMap = 'carto';
+  if (!s.weeklyGrab || typeof s.weeklyGrab !== 'object') s.weeklyGrab = { enabled: true, day: 3, time: '21:00', remindMin: 5, fired: {} };
+  if (typeof s.weeklyGrab.day !== 'number') s.weeklyGrab.day = 3;
+  if (!s.weeklyGrab.time) s.weeklyGrab.time = '21:00';
+  if (typeof s.weeklyGrab.remindMin !== 'number') s.weeklyGrab.remindMin = 5;
+  if (!s.weeklyGrab.fired || typeof s.weeklyGrab.fired !== 'object') s.weeklyGrab.fired = {};
   s.platforms.forEach(p => { if (!(s.cod.limits[p] > 0)) s.cod.limits[p] = 600; });
   if (!s.platforms.includes(s.pick.platform)) s.pick.platform = s.platforms[0];
   if (!s.platforms.includes(s.cod.platform)) s.cod.platform = s.platforms[0];
@@ -98,140 +106,225 @@ function render() {
 const API = { kmb: 'https://data.etabus.gov.hk/v1/transport/kmb', ctb: 'https://rt.data.gov.hk/v2/transport/citybus', gmb: 'https://data.etagmb.gov.hk', mtrb: 'https://rt.data.gov.hk/v1/transport/mtr/bus/getSchedule' };
 const CO = { KMB: { name: '九巴', color: '#ef4444' }, CTB: { name: '城巴', color: '#facc15' }, GMB: { name: '專線小巴', color: '#22c55e' }, MTRB: { name: '港鐵巴士', color: '#a855f7' } };
 const GMB_REGION = { NT: '新界', KLN: '九龍', HKI: '港島' };
-const REGIONS = ['新界西', '新界東', '九龍', '港島'];
-/* 預設資料庫：groups = 駁腳路線（kws＝站名關鍵字自動配對 stop_id；GMB 第3項＝地區 NT/KLN/HKI 過濾；
-   港鐵巴士無站名公開 API，直接用去程首站 -U010）；guides = 行路攻略卡（cover 綠卡／slope 紅卡／info 提示） */
+const REGIONS = ['新界西', '新界東及離島', '九龍', '港島'];
+/* 全港 34 個 foodpanda 官方 Walker 區域預設資料庫：
+   groups = 駁腳路線（kws＝站名關鍵字自動配對 stop_id；GMB 第3項＝地區 NT/KLN/HKI 過濾；
+   港鐵巴士用去程首站 -U010）；guides = 行路攻略卡（cover 綠卡／slope 紅卡／info 提示） */
 const C = (title, tip, origin, dests) => ({ type: 'cover', title, tip, origin, dests: dests || [] });
 const SL = (title, tip, origin, dests) => ({ type: 'slope', title, tip, origin, dests: dests || [] });
 const IN = (title, tip) => ({ type: 'info', title, tip, dests: [] });
 const MT = rs => ({ fixed: true, routes: rs.map(r => ['MTRB', r]) });
 const AREAS = [
-  /* ---- 新界西 ---- */
-  { name: '荃灣', c: [22.3731, 114.117], region: '新界西', alias: [], groups: [
+  /* ---- 一、新界西（7 區）---- */
+  { name: '荃灣', fp: 'Tsuen wan walker', c: [22.3731, 114.117], region: '新界西', alias: [], groups: [
       { title: '荃灣站／如心廣場 → 荃景圍／象山／梨木樹', kws: ['荃灣站', '如心廣場'], routes: [['KMB', '39M'], ['KMB', '39A'], ['KMB', '32M'], ['KMB', '36'], ['KMB', '36M']] },
       { title: '荃灣專線小巴', kws: ['荃灣站', '荃灣西站', '荃灣'], routes: [['GMB', '95', 'NT'], ['GMB', '84', 'NT'], ['GMB', '94', 'NT']] }],
     guides: [
-      C('荃灣站 ↔ 荃灣廣場 ↔ 如心廣場 ↔ 海之戀／映日灣', '全天候有蓋天橋網，全平路。', '荃灣站', ['荃灣廣場', '如心廣場', '海之戀', '映日灣']),
+      C('荃灣站 ↔ 荃灣廣場 ↔ 如心廣場 ↔ 海之戀／映日灣', '全天候有蓋天橋網全平路。', '荃灣站', ['荃灣廣場', '如心廣場', '海之戀', '映日灣']),
       IN('沙咀道／咸田街', '有打斜過馬路，注意交通。'),
-      SL('荃景圍（荃威／荃灣中心）、象山邨、梨木樹邨', '斜路黑點，建議搭九巴 39M／39A、32M、36／36M 上山。', '荃灣站', ['荃景圍', '象山邨', '梨木樹邨']),
-      SL('石圍角高座', '極斜，務必搭車上山。', '荃灣站', ['石圍角邨'])] },
-  { name: '葵涌', c: [22.3567, 114.1273], region: '新界西', alias: ['葵芳', '葵興'], groups: [
+      SL('荃景圍（荃威／荃灣中心）、象山邨、梨木樹邨、石圍角高座', '極斜上山黑點，務必搭九巴 39M/39A、32M、36/36M 或小巴 95/84/94 上山。', '荃灣站', ['荃景圍', '象山邨', '梨木樹邨', '石圍角邨'])] },
+  { name: '葵涌', fp: 'Kwai chung walker', c: [22.3567, 114.1273], region: '新界西', alias: ['葵芳', '葵興'], groups: [
       { title: '葵芳站／光輝圍 → 石籬／石蔭／安蔭', kws: ['葵芳站', '光輝圍'], routes: [['KMB', '31M'], ['KMB', '235M']] },
       { title: '葵興站 → 葵盛西', kws: ['葵興站'], routes: [['KMB', '37'], ['KMB', '37M']] },
       { title: '往葵涌邨', kws: ['葵芳站', '葵興站'], routes: [['KMB', '44M']] }],
     guides: [
-      C('新都會廣場 ↔ 葵涌廣場 ↔ 葵芳站', '全有蓋天橋。', '新都會廣場', ['葵涌廣場', '葵芳站']),
-      C('葵興工廈區', '全平路。', '葵興站', ['葵興工廈']),
-      SL('石籬邨、石蔭邨、安蔭邨、葵盛西邨、葵涌邨高座', '山坡斜路多且多樓梯，建議搭車。', '葵芳站', ['石籬邨', '石蔭邨', '安蔭邨', '葵盛西邨', '葵涌邨'])] },
-  { name: '青衣', c: [22.358, 114.108], region: '新界西', alias: [], groups: [
+      C('新都會廣場 ↔ 葵涌廣場 ↔ 葵芳站', '全有蓋天橋；葵興工廈區全平路。', '新都會廣場', ['葵涌廣場', '葵芳站']),
+      SL('石籬邨、石蔭邨、安蔭邨、葵盛西邨、葵涌邨高座', '山坡斜路多且多樓梯，建議搭九巴 31M/235M、37/37M、44M。', '葵芳站', ['石籬邨', '石蔭邨', '安蔭邨', '葵盛西邨', '葵涌邨'])] },
+  { name: '青衣', fp: 'Tsing yi walker', c: [22.358, 114.108], region: '新界西', alias: [], groups: [
       { title: '青衣站 → 長宏／長亨', kws: ['青衣站'], routes: [['KMB', '42M'], ['KMB', '248M']] },
       { title: '青衣專線小巴', kws: ['青衣站', '青衣'], routes: [['GMB', '407', 'NT'], ['GMB', '409', 'NT']] }],
     guides: [
       C('青衣城一期／二期 ↔ 盈翠半島、灝景灣、青衣邨、長安邨', '全有蓋天橋直達。', '青衣城', ['盈翠半島', '灝景灣', '青衣邨', '長安邨']),
-      SL('長亨邨、長宏邨、青華苑', '大斜路，建議青衣站轉巴士上山。', '青衣站', ['長亨邨', '長宏邨', '青華苑']),
+      SL('長亨邨、長宏邨、青華苑', '大斜路，建議青衣站轉巴士 42M/248M 或小巴 407/409 上山。', '青衣站', ['長亨邨', '長宏邨', '青華苑']),
       IN('盈翠半島／灝景灣', '需登記身份證及轉客貨 Lift。')] },
-  { name: '屯門', c: [22.391, 113.977], region: '新界西', alias: [], groups: [
-      { title: '屯門站 → 景峰／大興／黃金海岸（港鐵巴士，去程首站）', ...MT(['K51', 'K52']) }],
+  { name: '屯門', fp: 'Tuen mun walker', c: [22.391, 113.977], region: '新界西', alias: [], groups: [
+      { title: '屯門站 → 景峰／大興／黃金海岸（港鐵巴士）', ...MT(['K51', 'K52']) }],
     guides: [
-      IN('區內平地', '善用輕鐵 505、507、614。'),
+      IN('區內駁腳輕鐵', '平地善用輕鐵 505 / 507 / 614。'),
       C('V City ↔ 屯門市廣場 ↔ 時代廣場', '全有蓋天橋網。', 'V City', ['屯門市廣場', '時代廣場']),
-      SL('景峰花園／大興半山屋苑', '斜路黑點，建議搭車。', '屯門站', ['景峰花園', '大興邨'])] },
-  { name: '元朗', c: [22.4452, 114.035], region: '新界西', alias: [], groups: [
-      { title: '元朗站 → 天水圍／屏山（港鐵巴士，去程首站）', ...MT(['K65', 'K66', 'K68']) }],
+      SL('景峰花園、大興半山屋苑、山景高座', '半山斜路黑點，建議搭輕鐵或港鐵巴士 K51/K52。', '屯門站', ['景峰花園', '大興邨', '山景邨'])] },
+  { name: '元朗', fp: 'Yuen long walker', c: [22.4452, 114.035], region: '新界西', alias: [], groups: [
+      { title: '元朗站（港鐵巴士）', ...MT(['K65', 'K66', 'K68']) }],
     guides: [
-      C('形點 YOHO Mall I & II ↔ 元朗站', '有蓋天橋；元朗大馬路沿線全平地。', '形點', ['元朗站']),
-      SL('周邊低密度村屋', '門牌分散、無 Lift，需預留較多時間。')] },
-  /* ---- 新界東 ---- */
-  { name: '沙田', c: [22.3825, 114.188], region: '新界東', alias: ['大圍'], groups: [
-      { title: '沙田站 → 穗禾苑／隆亨／新翠', kws: ['沙田站'], routes: [['KMB', '81K'], ['KMB', '80K'], ['KMB', '88K']] },
-      { title: '大圍站駁腳小巴', kws: ['大圍站'], routes: [['GMB', '63K', 'NT']] }],
+      IN('大馬路輕鐵', '元朗大馬路沿線善用輕鐵駁腳。'),
+      C('形點 YOHO Mall I & II ↔ 元朗站', '有蓋天橋；元朗大馬路全平地。', '形點', ['元朗站']),
+      SL('朗屏／水邊圍周邊低密度村屋', '門牌分散、無 Lift，預留較多步行時間。', '元朗站', ['朗屏邨', '水邊圍邨'])] },
+  { name: '天水圍', fp: 'Tin shui wai walker', c: [22.4582, 114.0033], region: '新界西', alias: [], groups: [
+      { title: '天水圍（港鐵巴士）', ...MT(['K73', 'K76']) }],
     guides: [
-      C('新城市廣場 ↔ 連城廣場 ↔ 偉華中心／沙田中心／瀝源邨', '全港最舒服的冷氣天橋網。', '新城市廣場', ['連城廣場', '偉華中心', '沙田中心', '瀝源邨']),
-      SL('火炭穗禾苑', '極斜大斜路，必須搭 81K 上山。', '沙田站', ['穗禾苑']),
-      SL('隆亨／新翠高處', '斜路多，建議搭 80K、88K。', '沙田站', ['隆亨邨', '新翠邨'])] },
-  { name: '將軍澳', c: [22.3075, 114.26], region: '新界東', alias: [], groups: [
-      { title: '寶琳站 → 翠林／康盛花園', kws: ['寶琳站'], routes: [['KMB', '95M'], ['KMB', '98A']] },
+      IN('區內極密駁腳神器', '善用輕鐵 705 / 706 循環線及港鐵巴士 K73 / K76。'),
+      C('+WOO 嘉湖、天盛商場、頌富商場', '全平地大馬路與寬闊單車徑旁行人路，幾乎無大斜路（僅個別天橋上落斜）。', '天水圍站', ['嘉湖山莊', '天盛商場', '頌富商場'])] },
+  { name: '東涌', fp: 'Tung chung walker', c: [22.2891, 113.9412], region: '新界西', alias: [], groups: [],
+    guides: [
+      IN('嶼巴駁腳（東涌站 → 逸東／滿東）', '搭新大嶼山巴士 37 / 37M / 38（嶼巴暫未接入即時 ETA，建議用 Google Maps 查班次）。'),
+      C('東薈城名店倉 ↔ 港鐵東涌站 ↔ 映灣園／藍天海岸', '有蓋通道連接。', '東涌站', ['東薈城', '映灣園', '藍天海岸']),
+      SL('滿東邨／逸東邨', '非斜路但步距極長，強烈建議搭嶼巴 37/37M/38。', '東涌站', ['逸東邨', '滿東邨'])] },
+
+  /* ---- 二、新界東及離島（10 區）---- */
+  { name: '沙田', fp: 'Sha tin walker', c: [22.3825, 114.188], region: '新界東及離島', alias: [], groups: [
+      { title: '沙田站 → 火炭穗禾苑／周邊', kws: ['沙田站'], routes: [['KMB', '81K'], ['KMB', '88K']] }],
+    guides: [
+      C('新城市廣場 ↔ 連城廣場 ↔ 偉華中心／沙田中心／瀝源邨', '全冷氣天橋網，全港最舒服步兵區之一。', '新城市廣場', ['連城廣場', '偉華中心', '沙田中心', '瀝源邨']),
+      SL('火炭穗禾苑（極斜）、禾輋／瀝源周邊天橋', '火炭穗禾苑極斜，必須搭九巴 81K 上山。', '沙田站', ['穗禾苑', '禾輋邨'])] },
+  { name: '大圍', fp: 'Tai wai walker', c: [22.373, 114.1788], region: '新界東及離島', alias: [], groups: [
+      { title: '大圍站 → 隆亨／新翠／美林／美田', kws: ['大圍站', '大圍'], routes: [['KMB', '80K'], ['KMB', '81K'], ['KMB', '88K']] },
+      { title: '大圍站駁腳小巴（往美田／半山）', kws: ['大圍站'], routes: [['GMB', '63K', 'NT']] }],
+    guides: [
+      C('圍方 The Wai ↔ 大圍站 ↔ 金禧花園／富嘉花園', '全平地天橋連接。', '大圍站', ['圍方', '金禧花園', '富嘉花園']),
+      SL('隆亨邨、新翠邨高處、美林邨／美田邨斜路', '上山斜路多，建議搭九巴 80K/81K/88K 或小巴 63K。', '大圍站', ['隆亨邨', '新翠邨', '美林邨', '美田邨'])] },
+  { name: '馬鞍山', fp: 'Ma on shan walker', c: [22.4244, 114.2317], region: '新界東及離島', alias: [], groups: [
+      { title: '馬鞍山 → 耀安／恒安／錦英苑', kws: ['馬鞍山', '馬鞍山市中心'], routes: [['KMB', '87K'], ['KMB', '87D'], ['KMB', '40X']] },
+      { title: '馬鞍山專線小巴', kws: ['馬鞍山', '大學站'], routes: [['GMB', '807A', 'NT'], ['GMB', '808', 'NT']] }],
+    guides: [
+      C('新港城中心 ↔ 馬鞍山廣場 ↔ 海柏花園', '全有蓋冷氣天橋網。', '馬鞍山站', ['新港城中心', '馬鞍山廣場', '海柏花園']),
+      SL('耀安／恒安半山、錦英苑（大斜路）', '大斜路，建議搭九巴 87K/87D/40X 或小巴 807A/808。', '馬鞍山站', ['錦英苑', '耀安邨', '恒安邨'])] },
+  { name: '馬料水', fp: 'Ma liu shui walker', c: [22.4196, 114.2103], region: '新界東及離島', alias: ['中大', '科學園'], groups: [
+      { title: '大學站 → 科學園', kws: ['大學站'], routes: [['KMB', '272K']] }],
+    guides: [
+      IN('香港中文大學校巴', '中大校園極斜，務必轉乘中大校巴上山，切忌純步行。'),
+      C('香港科學園（一期至三期）', '全平地有蓋連廊。', '大學站', ['香港科學園']),
+      SL('香港中文大學山城', '極斜山城，切忌純步行。', '大學站', ['香港中文大學'])] },
+  { name: '大埔', fp: 'Tai po walker', c: [22.445, 114.17], region: '新界東及離島', alias: [], groups: [
+      { title: '大埔墟站 → 運頭塘／富亨', kws: ['大埔墟站'], routes: [['KMB', '71K'], ['KMB', '71A']] },
+      { title: '大埔墟站（港鐵巴士）', ...MT(['K12', 'K17']) }],
+    guides: [
+      C('大埔超級城、大埔中心一帶', '全平路。', '大埔墟站', ['大埔超級城', '大埔中心']),
+      IN('大埔太和路／翠樂街', '有打斜過馬路。'),
+      SL('運頭塘高處、德雅苑、半山洲', '斜路黑點，建議搭九巴 71K/71A 或港鐵巴士 K12/K17。', '大埔墟站', ['運頭塘邨', '德雅苑', '半山洲'])] },
+  { name: '上水', fp: 'Sheung shui walker', c: [22.5011, 114.1277], region: '新界東及離島', alias: ['粉嶺'], groups: [
+      { title: '上水站 → 天平／太平／粉嶺', kws: ['上水總站', '上水站', '上水'], routes: [['KMB', '70K'], ['KMB', '270A'], ['KMB', '273A']] }],
+    guides: [
+      C('上水廣場 ↔ 龍豐廣場 ↔ 新都廣場', '全有蓋天橋網。', '上水站', ['上水廣場', '龍豐廣場', '新都廣場']),
+      SL('天平邨、太平邨', '距離偏長，建議搭九巴 70K/270A/273A 節省體力。', '上水站', ['天平邨', '太平邨'])] },
+  { name: '將軍澳', fp: 'Tseung kwan o walker', c: [22.3075, 114.26], region: '新界東及離島', alias: ['寶琳', '坑口', '調景嶺'], groups: [
+      { title: '寶琳站 → 翠林／康盛花園', kws: ['寶琳站', '寶林'], routes: [['KMB', '95M'], ['KMB', '98A']] },
       { title: '將軍澳專線小巴', kws: ['將軍澳站', '寶琳站'], routes: [['GMB', '15M', 'NT']] }],
     guides: [
       C('將軍澳站、坑口、調景嶺、PopCorn', '全平地有蓋天橋網。', '將軍澳站', ['PopCorn', '坑口站', '調景嶺站']),
       IN('寶邑路／唐俊街', '有打斜過馬路。'),
-      SL('寶琳半山（翠林邨、康盛花園、景明苑）', '斜路黑點，建議搭車。', '寶琳站', ['翠林邨', '康盛花園', '景明苑'])] },
-  { name: '大埔', c: [22.445, 114.17], region: '新界東', alias: [], groups: [
-      { title: '大埔墟站 → 運頭塘／富亨', kws: ['大埔墟站'], routes: [['KMB', '71K'], ['KMB', '71A']] },
-      { title: '大埔墟站（港鐵巴士，去程首站）', ...MT(['K12', 'K17']) }],
+      SL('寶琳半山（翠林邨、康盛花園、景明苑）', '上山斜路黑點，建議搭九巴 95M/98A 或小巴 15M。', '寶琳站', ['翠林邨', '康盛花園', '景明苑'])] },
+  { name: '日出康城', fp: 'Lohas park walker', c: [22.2957, 114.2699], region: '新界東及離島', alias: ['康城'], groups: [
+      { title: '康城站 → 將軍澳／工業邨', kws: ['康城站', '日出康城'], routes: [['KMB', '98'], ['KMB', '298E']] },
+      { title: '康城站 → 峻瀅（小巴）', kws: ['康城站', '日出康城'], routes: [['GMB', '113', 'NT']] }],
     guides: [
-      C('大埔超級城、大埔中心一帶', '全平路。', '大埔墟站', ['大埔超級城', '大埔中心']),
-      IN('太和路／翠樂街', '有打斜過馬路。'),
-      SL('運頭塘高處、德雅苑、半山洲', '斜路黑點，建議搭車。', '大埔墟站', ['運頭塘邨', '德雅苑', '半山洲'])] },
-  /* ---- 九龍 ---- */
-  { name: '觀塘', c: [22.312, 114.226], region: '九龍', alias: ['藍田'], groups: [
-      { title: '觀塘站 → 安泰／安達／寶達', kws: ['觀塘站'], routes: [['KMB', '13M'], ['KMB', '13X'], ['KMB', '213M']] },
-      { title: '往秀茂坪', kws: ['觀塘站', '觀塘'], routes: [['KMB', '1A'], ['KMB', '11C']] },
-      { title: '藍田站 → 廣田／德田', kws: ['藍田站'], routes: [['KMB', '16M'], ['KMB', '216M']] },
-      { title: '觀塘專線小巴', kws: ['觀塘站', '藍田站', '觀塘'], routes: [['GMB', '63', 'KLN']] }],
+      C('The LOHAS 康城商場 ↔ 港鐵站及各期平台', '無斜路，全有蓋通道直通各期平台（但屋苑範圍極大，行去各期入口遠）。', '康城站', ['The LOHAS', '峻瀅'])] },
+  { name: '西貢', fp: 'Sai kung walker', c: [22.3814, 114.2705], region: '新界東及離島', alias: [], groups: [
+      { title: '西貢總站 → 孟公屋／大網仔路', kws: ['西貢'], routes: [['KMB', '92'], ['KMB', '99'], ['KMB', '299X']] },
+      { title: '西貢專線小巴', kws: ['西貢'], routes: [['GMB', '1', 'NT'], ['GMB', '1A', 'NT'], ['GMB', '101M', 'NT']] }],
+    guides: [
+      C('西貢市中心海傍廣場、親民街一帶', '全平路。', '西貢市中心', ['西貢海傍廣場', '親民街']),
+      SL('孟公屋、大網仔路半山村屋', '半山斜路及村屋分散，建議搭九巴 92/99/299X 或小巴 1/1A/101M。', '西貢市中心', ['孟公屋', '大網仔路'])] },
+  { name: '愉景灣', fp: 'Discovery bay walker', c: [22.296, 114.0155], region: '新界東及離島', alias: [], groups: [],
+    guides: [
+      IN('愉景灣區內巴士', '搭愉景灣區內巴士 4 / 9 號（碼頭往半山；區內巴士暫未有政府公開 ETA）。'),
+      C('愉景廣場 ↔ 愉景灣碼頭', '平地為主。', '愉景灣碼頭', ['愉景廣場']),
+      SL('愉景灣半山屋苑', '依山而建，多斜路及長樓梯，建議搭 4/9 號巴士。', '愉景灣碼頭', ['愉景北商場'])] },
+
+  /* ---- 三、九龍區（10 區）---- */
+  { name: '旺角', fp: 'Mongkok walker', c: [22.3193, 114.1694], region: '九龍', alias: ['油麻地', '太子'], groups: [
+      { title: '旺角／油麻地 → 何文田（愛民邨／何文田邨）', kws: ['旺角', '油麻地'], routes: [['KMB', '7B'], ['KMB', '8'], ['KMB', '45']] }],
+    guides: [
+      C('旺角、太子、油麻地', '100% 棋盤式全平地。', '旺角站', []),
+      IN('西洋菜南街／山東街', '有打斜過馬路；旺角舊式唐樓多無 Lift 需行樓梯。'),
+      SL('何文田山（愛民邨、何文田邨）', '上山斜路，建議搭九巴 7B/8/45。', '旺角站', ['愛民邨', '何文田邨'])] },
+  { name: '尖沙咀', fp: 'Tst walker', c: [22.297, 114.1722], region: '九龍', alias: [], groups: [
+      { title: '尖沙咀碼頭 → 紅磡／何文田', kws: ['尖沙咀碼頭', '尖沙咀'], routes: [['KMB', '5'], ['KMB', '8'], ['KMB', '8A'], ['KMB', '28']] }],
+    guides: [
+      C('海港城、K11 MUSEA、The ONE', '全平地冷氣通道。', '尖沙咀站', ['海港城', 'K11 MUSEA', 'The ONE']),
+      SL('天文台道、山林道、柯士甸山道', '斜路黑點，留意爬升。', '尖沙咀站', ['天文台道', '山林道'])] },
+  { name: '土瓜灣', fp: 'To kwa wan walker', c: [22.3125, 114.1885], region: '九龍', alias: ['紅磡', '黃埔'], groups: [
+      { title: '土瓜灣／紅磡 → 何文田／馬頭圍', kws: ['紅磡', '土瓜灣', '黃埔'], routes: [['KMB', '5C'], ['KMB', '11K'], ['KMB', '21'], ['KMB', '85X']] }],
+    guides: [
+      C('馬頭圍道、土瓜灣道、黃埔花園', '全平地。', '土瓜灣站', ['黃埔花園', '馬頭圍道']),
+      SL('何文田山道、高山道公園周邊斜路', '斜路黑點，建議搭九巴 5C/11K/21/85X。', '土瓜灣站', ['何文田山道', '高山道公園'])] },
+  { name: '九龍城', fp: 'Kowloon city walker', c: [22.3282, 114.1912], region: '九龍', alias: ['啟德'], groups: [
+      { title: '九龍城／啟德 → 九龍塘半山', kws: ['九龍城', '啟德'], routes: [['KMB', '1'], ['KMB', '1A'], ['KMB', '11D'], ['KMB', '22M']] }],
+    guides: [
+      C('九龍城廣場、衙前圍道、啟德 AIRSIDE', '全平地。', '啟德站', ['AIRSIDE', '九龍城廣場']),
+      SL('衙前圍道以北（九龍塘半山／喇沙利道斜路）', '上斜黑點，建議搭巴士。', '九龍城廣場', ['喇沙利道'])] },
+  { name: '九龍灣', fp: 'Kowloon bay walker', c: [22.3233, 114.2141], region: '九龍', alias: [], groups: [
+      { title: '九龍灣 → 彩福邨／彩德邨／彩盈邨', kws: ['九龍灣站', '九龍灣'], routes: [['KMB', '2X'], ['KMB', '28B'], ['KMB', '13X']] },
+      { title: '九龍灣專線小巴', kws: ['九龍灣站', '九龍灣'], routes: [['GMB', '83M', 'KLN'], ['GMB', '111', 'KLN']] }],
+    guides: [
+      C('德福廣場 ↔ 淘大商場 ↔ 九龍灣站', '全有蓋天橋；零碳天地／常悅道工廈全平路。', '九龍灣站', ['德福廣場', '淘大商場', '零碳天地']),
+      SL('彩福邨、彩德邨、彩盈邨', '山坡極高，建議搭九巴 2X/28B/13X 或小巴 83M/111。', '九龍灣站', ['彩福邨', '彩德邨', '彩盈邨'])] },
+  { name: '觀塘', fp: 'Kwun tong walker', c: [22.312, 114.226], region: '九龍', alias: [], groups: [
+      { title: '觀塘站 → 安泰／安達／寶達', kws: ['觀塘站', '觀塘'], routes: [['KMB', '13M'], ['KMB', '13X'], ['KMB', '213M']] }],
     guides: [
       C('APM ↔ 開源道、鴻圖道、巧明街工廈區', '全平路。', 'APM', ['開源道', '鴻圖道', '巧明街']),
       IN('鴻圖道／駿業街', '有打斜過馬路。'),
-      SL('安達邨、安泰邨、寶達邨、秀茂坪邨、藍田半山屋邨', '極多斜路及接駁天橋，建議搭車。', '觀塘站', ['安達邨', '安泰邨', '寶達邨', '秀茂坪邨'])] },
-  { name: '黃大仙', c: [22.342, 114.195], region: '九龍', alias: ['慈雲山'], groups: [
-      { title: '黃大仙站 → 慈雲山', kws: ['黃大仙站', '黃大仙'], routes: [['KMB', '2F'], ['KMB', '3C'], ['KMB', '3M'], ['GMB', '37M', 'KLN']] },
-      { title: '往竹園北', kws: ['黃大仙站', '鑽石山站'], routes: [['KMB', '11C'], ['KMB', '211']] }],
+      SL('安達邨、安泰邨、寶達邨', '極多斜路及接駁天橋，務必搭九巴 13M/13X/213M。', '觀塘站', ['安達邨', '安泰邨', '寶達邨'])] },
+  { name: '秀茂坪', fp: 'Sau mau ping walker', c: [22.3204, 114.2321], region: '九龍', alias: ['順天', '順利'], groups: [
+      { title: '秀茂坪／順天／順利駁腳巴士', kws: ['秀茂坪', '順天', '觀塘'], routes: [['KMB', '1A'], ['KMB', '11C'], ['KMB', '13D'], ['KMB', '26'], ['KMB', '27']] }],
     guides: [
-      C('黃大仙中心北館／南館、新蒲崗大有街一帶', '全平路。', '黃大仙站', ['黃大仙中心', '大有街']),
-      SL('慈雲山（慈正／慈樂／慈民邨）', '極斜，建議搭九巴或小巴 37M 上山（小巴 37M 密）。', '黃大仙站', ['慈正邨', '慈樂邨', '慈民邨']),
-      SL('竹園北邨、天馬苑', '長斜路，建議搭車。', '黃大仙站', ['竹園北邨', '天馬苑'])] },
-  { name: '旺角', c: [22.3193, 114.1694], region: '九龍', alias: ['油麻地', '太子'], groups: [
-      { title: '旺角／油麻地 → 何文田愛民邨／何文田邨', kws: ['旺角', '油麻地'], routes: [['KMB', '7B'], ['KMB', '8'], ['KMB', '45']] }],
+      C('秀茂坪商場', '連接各座有蓋天橋與升降機塔，善用升降機避樓梯。', '秀茂坪商場', ['秀茂坪邨']),
+      SL('秀茂坪邨、順天邨、順利邨', '全區山坡斜路，強烈建議搭九巴 1A/11C/13D/26/27。', '秀茂坪商場', ['順天邨', '順利邨'])] },
+  { name: '藍田', fp: 'Lam tin walker', c: [22.3067, 114.2333], region: '九龍', alias: [], groups: [
+      { title: '藍田站 → 廣田／德田／興田／平田', kws: ['藍田站', '藍田'], routes: [['KMB', '16M'], ['KMB', '216M']] },
+      { title: '藍田專線小巴', kws: ['藍田站', '藍田'], routes: [['GMB', '63', 'KLN']] }],
     guides: [
-      C('旺角、太子、油麻地', '100% 棋盤式全平地。', '旺角站', []),
-      IN('西洋菜南街／山東街', '有打斜過馬路。'),
-      SL('何文田山（愛民邨、何文田邨、窩打老道山）', '斜路，建議搭車。', '旺角站', ['愛民邨', '何文田邨']),
-      IN('旺角舊式唐樓', '無 Lift，需行樓梯。')] },
-  { name: '深水埗', c: [22.3306, 114.1622], region: '九龍', alias: ['長沙灣'], groups: [
-      { title: '深水埗 → 白田邨／蘇屋邨', kws: ['深水埗站', '深水埗'], routes: [['KMB', '2D'], ['KMB', '2E'], ['KMB', '2'], ['KMB', '2A']] },
+      C('匯景廣場 ↔ 啟田商場', '有蓋自動扶手電梯及天橋，輕鬆上啟田。', '藍田站', ['匯景廣場', '啟田商場']),
+      SL('廣田邨、德田邨、興田邨、平田邨', '半山屋邨多斜路，建議搭九巴 16M/216M 或小巴 63。', '藍田站', ['廣田邨', '德田邨', '興田邨', '平田邨'])] },
+  { name: '油塘', fp: 'Yau tong walker', c: [22.2977, 114.2377], region: '九龍', alias: [], groups: [
+      { title: '油塘 → 碧雲道／廣田／高怡', kws: ['油塘'], routes: [['KMB', '14'], ['KMB', '14B'], ['KMB', '214']] },
+      { title: '油塘專線小巴', kws: ['油塘'], routes: [['GMB', '24', 'KLN']] }],
+    guides: [
+      C('大本型 Domain 商場 ↔ 油塘站', '商場內設有多層升降機塔直達半山，必用神器！', '油塘站', ['大本型']),
+      SL('高怡邨、高俊苑、碧雲道半山', '半山斜路，建議搭大本型升降機塔或九巴 14/14B/214、小巴 24。', '油塘站', ['高怡邨', '高俊苑'])] },
+  { name: '荔枝角', fp: 'Lai chi kok walker', c: [22.3372, 114.1486], region: '九龍', alias: ['深水埗', '長沙灣'], groups: [
+      { title: '深水埗／長沙灣 → 白田邨／蘇屋邨', kws: ['深水埗', '長沙灣', '荔枝角'], routes: [['KMB', '2D'], ['KMB', '2E'], ['KMB', '2'], ['KMB', '2A']] },
       { title: '往澤安邨（小巴）', kws: ['深水埗', '長沙灣'], routes: [['GMB', '30A', 'KLN'], ['GMB', '30B', 'KLN']] }],
     guides: [
-      C('深水埗、長沙灣市中心', '全平地。', '深水埗站', []),
-      IN('長順街／長荔街（D2 Place）', '有打斜過馬路。'),
-      SL('白田邨、澤安邨、蘇屋邨', '上斜多，建議搭車。', '深水埗站', ['白田邨', '澤安邨', '蘇屋邨'])] },
-  { name: '尖沙咀', c: [22.297, 114.1722], region: '九龍', alias: ['紅磡'], groups: [
-      { title: '尖沙咀碼頭 → 紅磡／何文田', kws: ['尖沙咀碼頭', '尖沙咀'], routes: [['KMB', '5'], ['KMB', '8'], ['KMB', '8A'], ['KMB', '28']] },
-      { title: '尖沙咀／紅磡', kws: ['尖沙咀', '紅磡'], routes: [['KMB', '5C'], ['KMB', '11K'], ['KMB', '21']] }],
-    guides: [
-      C('海港城、K11、黃埔花園、馬頭圍道', '全平地。', '尖沙咀站', ['海港城', 'K11', '黃埔花園']),
-      SL('天文台道、山林道、紅磡何文田山道', '斜路黑點，建議搭車。', '尖沙咀站', [])] },
-  /* ---- 港島 ---- */
-  { name: '中環', c: [22.282, 114.158], region: '港島', alias: ['上環', '西營盤'], groups: [
+      C('D2 Place、長沙灣廣場、深水埗市中心', '全平地。', '荔枝角站', ['D2 Place', '長沙灣廣場']),
+      IN('長順街／長荔街', '有打斜過馬路。'),
+      SL('白田邨、澤安邨、蘇屋邨、清麗苑', '上斜多，建議搭九巴 2D/2E、2/2A 或小巴 30A/30B。', '深水埗站', ['白田邨', '澤安邨', '蘇屋邨', '清麗苑'])] },
+
+  /* ---- 四、香港島（7 區）---- */
+  { name: '中環', fp: 'Central walker', c: [22.282, 114.158], region: '港島', alias: ['上環', '西營盤'], groups: [
       { title: '中環／金鐘 → 半山（城巴）', kws: ['中環', '金鐘'], routes: [['CTB', '12'], ['CTB', '12M'], ['CTB', '13'], ['CTB', '23'], ['CTB', '40M']] },
       { title: '中環專線小巴', kws: ['中環', '金鐘'], routes: [['GMB', '1', 'HKI'], ['GMB', '2', 'HKI'], ['GMB', '3', 'HKI']] }],
     guides: [
       C('IFC ↔ 交易廣場 ↔ 置地廣場 ↔ 恒生總行', '中環全天候天橋網。', 'IFC', ['交易廣場', '置地廣場', '恒生總行']),
-      IN('中環至半山自動扶手電梯', '10:00 後為上山方向，上半山善用。'),
-      IN('平地代步', '善用電車（叮叮）。'),
-      SL('半山（羅便臣道、干德道、堅道、般咸道）、蘇豪區', '斜路黑點。', '中環站', ['羅便臣道', '堅道', '蘇豪']),
-      SL('西營盤正街／東邊街', '全港最陡峭斜路之一。', '西營盤站', ['西營盤正街'])] },
-  { name: '銅鑼灣', c: [22.28, 114.184], region: '港島', alias: ['灣仔'], groups: [
-      { title: '銅鑼灣／灣仔 → 大坑／渣甸山／半山', kws: ['銅鑼灣', '灣仔'], routes: [['CTB', '25A'], ['CTB', '81'], ['CTB', '11'], ['CTB', '6'], ['CTB', '15']] },
-      { title: '銅鑼灣專線小巴', kws: ['銅鑼灣', '灣仔'], routes: [['GMB', '25', 'HKI'], ['GMB', '28', 'HKI']] }],
+      IN('半山扶手梯 & 電車', '10:00 後上半山善用中環至半山自動扶手電梯；平地搭電車（叮叮）。'),
+      SL('半山（羅便臣道、干德道、堅道、般咸道）、蘇豪區、西營盤正街／東邊街', '極斜地獄斜路，務必搭城巴 12/12M/13/23/40M、小巴 1/2/3 或扶手梯。', '中環站', ['羅便臣道', '堅道', '西營盤正街'])] },
+  { name: '堅尼地城', fp: 'Kennedy town walker', c: [22.2816, 114.1288], region: '港島', alias: ['石塘咀', '香港大學'], groups: [
+      { title: '堅尼地城／香港大學 → 薄扶林道／半山（城巴）', kws: ['堅尼地城', '香港大學', '石塘咀'], routes: [['CTB', '3A'], ['CTB', '23'], ['CTB', '40'], ['CTB', '970']] },
+      { title: '堅尼地城專線小巴', kws: ['堅尼地城', '香港大學'], routes: [['GMB', '12', 'HKI'], ['GMB', '13', 'HKI'], ['GMB', '54', 'HKI']] }],
     guides: [
-      C('軒尼詩道、駱克道、時代廣場、希慎廣場', '全平路；沿海平地善用電車（叮叮）。', '銅鑼灣站', ['時代廣場', '希慎廣場']),
-      SL('大坑勵德邨、渣甸山、堅尼地道、司徒拔道、跑馬地山光道', '斜路黑點，建議搭車。', '銅鑼灣站', ['勵德邨', '渣甸山'])] },
-  { name: '北角太古', c: [22.288, 114.205], region: '港島', alias: ['北角', '太古', '柴灣'], groups: [
-      { title: '北角 → 半山／寶馬山／柴灣', kws: ['北角', '太古'], routes: [['CTB', '25'], ['CTB', '27'], ['CTB', '85'], ['CTB', '81'], ['CTB', '82']] },
-      { title: '北角／柴灣專線小巴', kws: ['北角', '太古', '柴灣'], routes: [['GMB', '49M', 'HKI'], ['GMB', '43M', 'HKI'], ['GMB', '47M', 'HKI']] }],
+      C('卑路乍街、爹核士街、堅尼地城海旁', '全平地；沿海善用電車（叮叮）。', '堅尼地城站', ['卑路乍街', '爹核士街']),
+      SL('蒲飛路、薄扶林道、香港大學半山', '極斜，建議搭城巴 3A/23/40/970、小巴 12/13/54 或善用港大站升降機。', '堅尼地城站', ['蒲飛路', '香港大學'])] },
+  { name: '灣仔／銅鑼灣', fp: 'Wan chai cwb walker', c: [22.2788, 114.178], region: '港島', alias: ['灣仔', '銅鑼灣'], groups: [
+      { title: '灣仔／銅鑼灣 → 半山／渣甸山（城巴）', kws: ['灣仔', '銅鑼灣'], routes: [['CTB', '6'], ['CTB', '15'], ['CTB', '11']] },
+      { title: '銅鑼灣／灣仔專線小巴', kws: ['銅鑼灣', '灣仔'], routes: [['GMB', '25', 'HKI'], ['GMB', '28', 'HKI']] }],
+    guides: [
+      C('軒尼詩道、駱克道、時代廣場、希慎廣場', '一帶全平路；沿海搭電車（叮叮）。', '銅鑼灣站', ['時代廣場', '希慎廣場']),
+      SL('堅尼地道、司徒拔道、跑馬地山光道、渣甸山', '上山斜路黑點，建議搭城巴 6/15/11 或小巴 25/28。', '灣仔站', ['堅尼地道', '司徒拔道', '山光道'])] },
+  { name: '天后／銅鑼灣東', fp: 'Tin hau cwb walker', c: [22.2827, 114.1918], region: '港島', alias: ['天后', '大坑', '北角'], groups: [
+      { title: '天后／北角 → 大坑勵德邨／寶馬山（城巴）', kws: ['天后', '北角', '銅鑼灣'], routes: [['CTB', '25A'], ['CTB', '81'], ['CTB', '25'], ['CTB', '27'], ['CTB', '85']] },
+      { title: '北角半山專線小巴', kws: ['天后', '北角'], routes: [['GMB', '49M', 'HKI']] }],
+    guides: [
+      C('維園周邊、電氣道、清風街', '一帶全平地。', '天后站', ['維多利亞公園', '電氣道']),
+      SL('大坑勵德邨、寶馬山、百福道、丹拿山', '半山斜路，建議搭城巴 25A/81、25/27/85 或小巴 49M。', '天后站', ['勵德邨', '寶馬山', '丹拿山'])] },
+  { name: '鰂魚涌／太古', fp: 'Quarry bay walker', c: [22.2865, 114.2155], region: '港島', alias: ['鰂魚涌', '太古', '北角太古'], groups: [
+      { title: '鰂魚涌／太古（城巴）', kws: ['太古', '鰂魚涌'], routes: [['CTB', '81'], ['CTB', '82'], ['CTB', '722']] },
+      { title: '鰂魚涌／太古專線小巴', kws: ['太古', '鰂魚涌'], routes: [['GMB', '32', 'HKI'], ['GMB', '33', 'HKI']] }],
     guides: [
       C('太古城中心 ↔ 太古坊 ↔ 康怡廣場', '全冷氣室內通道，極少斜路。', '太古城中心', ['太古坊', '康怡廣場']),
-      SL('北角半山（寶馬山、百福道、丹拿山）', '斜路黑點，建議搭車。', '北角站', ['寶馬山', '百福道']),
-      SL('柴灣（興華邨／峰華邨／環翠邨）', '斜路多。', '柴灣站', ['興華邨', '峰華邨', '環翠邨'])] },
-  { name: '香港仔', c: [22.248, 114.153], region: '港島', alias: ['鴨脷洲'], groups: [
-      { title: '香港仔 → 華富／置富／利東', kws: ['香港仔'], routes: [['CTB', '7'], ['CTB', '70'], ['CTB', '37A'], ['CTB', '97'], ['CTB', '98']] },
-      { title: '香港仔專線小巴', kws: ['香港仔'], routes: [['GMB', '4A', 'HKI'], ['GMB', '4C', 'HKI']] }],
+      SL('康景花園、柏架山道斜路', '上斜黑點，建議搭小巴 32/33 或城巴。', '太古站', ['康景花園', '柏架山道'])] },
+  { name: '柴灣', fp: 'Chai wan walker', c: [22.2647, 114.2368], region: '港島', alias: ['小西灣'], groups: [
+      { title: '柴灣／小西灣（城巴）', kws: ['柴灣', '小西灣'], routes: [['CTB', '81'], ['CTB', '82'], ['CTB', '8P']] },
+      { title: '往興華／峰華（小巴）', kws: ['柴灣站', '柴灣'], routes: [['GMB', '43M', 'HKI'], ['GMB', '47M', 'HKI']] }],
+    guides: [
+      C('新翠商場 ↔ 柴灣站', '有蓋天橋；小西灣藍灣廣場一帶全平地。', '柴灣站', ['新翠商場', '藍灣廣場']),
+      SL('興華邨、峰華邨、環翠邨', '柴灣半山極斜，建議搭小巴 43M/47M 或城巴 81/82。', '柴灣站', ['興華邨', '峰華邨', '環翠邨'])] },
+  { name: '香港仔', fp: 'Aberdeen walker', c: [22.248, 114.153], region: '港島', alias: ['鴨脷洲'], groups: [
+      { title: '香港仔 → 華富／置富／利東（城巴）', kws: ['香港仔'], routes: [['CTB', '7'], ['CTB', '70'], ['CTB', '37A'], ['CTB', '97'], ['CTB', '98']] },
+      { title: '往石排灣（小巴）', kws: ['香港仔'], routes: [['GMB', '4A', 'HKI'], ['GMB', '4C', 'HKI']] }],
     guides: [
       C('香港仔海傍道、海怡半島', '平地為主。', '香港仔', ['海怡半島']),
-      SL('利東邨', '極斜大斜路。', '香港仔', ['利東邨']),
-      SL('石排灣邨、華富邨、置富花園', '斜路多，建議搭車。', '香港仔', ['石排灣邨', '華富邨', '置富花園'])] }
+      SL('利東邨（極斜）、石排灣邨、華富邨、置富花園', '上山大斜路，建議搭城巴 7/70/37A、97/98 或小巴 4A/4C。', '香港仔', ['利東邨', '石排灣邨', '華富邨', '置富花園'])] }
 ];
-const areaOf = n => AREAS.find(a => a.name === n || a.alias.includes(n));
+const areaOf = n => AREAS.find(a => a.name === n || a.fp === n || a.alias.includes(n));
 const customAreas = () => S.districts.filter(d => !areaOf(d));
 function curArea() {
   const n = S.pick.navArea;
@@ -239,13 +332,30 @@ function curArea() {
   const a = areaOf(S.pick.district); return a ? a.name : AREAS[0].name;
 }
 
-/* ---- API helpers ---- */
-async function jfetch(url, opt) {
-  const { timeout = 12000, ...o } = opt || {};
-  const c = new AbortController(), t = setTimeout(() => c.abort(), timeout);
-  try { const r = await fetch(url, { signal: c.signal, cache: 'no-store', ...o }); if (!r.ok) throw new Error('HTTP ' + r.status); return await r.json(); }
-  finally { clearTimeout(t); }
+/* ---- API helpers（統一 10000ms AbortController 超時並傳入明確字串原因）---- */
+function isAbortErr(e) {
+  return e === 'timeout' || e === '請求超時' || (e && (e.name === 'AbortError' || /abort|timeout|逾時|超時/i.test(String(e.message || e))));
 }
+function errMsg(e, fallback = '網絡連線失敗，請檢查連線') {
+  if (isAbortErr(e)) return '連線逾時（10秒），請稍後重試';
+  const m = typeof e === 'string' ? e : (e && e.message) ? e.message : '';
+  if (!m || /Failed to fetch|NetworkError|Load failed/i.test(m)) return fallback;
+  return m;
+}
+async function rawFetch(url, opt) {
+  const { timeout = 10000, ...o } = opt || {};
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort('timeout'), Math.max(10000, timeout));
+  try {
+    const r = await fetch(url, { signal: controller.signal, cache: 'no-store', ...o });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    return r;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+const jfetch = (url, opt) => rawFetch(url, opt).then(r => r.json());
+const jtext = (url, timeout = 10000) => rawFetch(url, { timeout }).then(r => r.text());
 const jget = url => jfetch(url);
 const mtrbGet = route => jfetch(API.mtrb, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ language: 'zh', routeName: route }) });
 let _kmbStopsP = null;
@@ -339,7 +449,7 @@ async function busQuery(def) {
     let r = def.resolved || S.bus.cache[k];
     if (!r) { r = await resolvePreset(def); S.bus.cache[k] = r; save(); }
     const x = await fetchEta(r); ui.eta[k] = { rows: x.rows, note: x.note, r, t: Date.now() };
-  } catch (err) { ui.eta[k] = { err: (err && err.name === 'AbortError') ? '連線逾時，請重試' : (err.message === 'Failed to fetch' ? '網絡錯誤，請檢查連線' : (err.message || '查詢失敗')) }; }
+  } catch (err) { ui.eta[k] = { err: errMsg(err, '查詢失敗，請重試') }; }
   renderBus();
 }
 function presetDefs(area, gi) {
@@ -372,13 +482,21 @@ function busRow(def) {
       <div class="flex gap-1 shrink-0"><button class="btn btn-sm" data-act="busOne" data-k="${esc(def.key)}">🔄 刷新</button>${def.fav ? `<button class="btn btn-sm btn-ghost" data-act="busDelFav" data-k="${esc(def.key)}">✕</button>` : ''}</div></div>
     ${etaHtml(def.key)}</div>`;
 }
+function groupHtml(a, gi) {
+  const g = a.groups[gi];
+  return `<div class="mb-3 ${isHl(a, gi) ? 'hl' : ''}"><div class="flex items-center justify-between gap-2 mb-2"><div class="font-bold text-sm">${esc(g.title)}</div>
+    <button class="btn btn-sm btn-primary shrink-0" data-act="busGroup" data-d="${esc(a.name)}" data-g="${gi}">🔄 全部</button></div>${presetDefs(a, gi).map(busRow).join('')}</div>`;
+}
 function busHtml() {
   const a = areaOf(curArea());
   let h = '';
-  if (a) a.groups.forEach((g, gi) => {
-    h += `<div class="mb-3 ${isHl(a, gi) ? 'hl' : ''}"><div class="flex items-center justify-between gap-2 mb-2"><div class="font-bold text-sm">${esc(g.title)}</div>
-      <button class="btn btn-sm btn-primary shrink-0" data-act="busGroup" data-d="${esc(a.name)}" data-g="${gi}">🔄 全部</button></div>${presetDefs(a, gi).map(busRow).join('')}</div>`;
-  });
+  if (a && a.groups.length) {
+    const idx = a.groups.map((g, i) => i), hl = idx.filter(i => isHl(a, i)), rest = idx.filter(i => !isHl(a, i));
+    if (hl.length) {
+      h += '<div class="text-xs font-bold text-amber-400 mb-2">⛰️ 斜路建議搭車 · 對應救命路線已置頂展開</div>' + hl.map(i => groupHtml(a, i)).join('');
+      if (rest.length) h += `<details class="mb-3"><summary class="btn btn-sm w-full mb-2">其他路線（${rest.length} 組）</summary>${rest.map(i => groupHtml(a, i)).join('')}</details>`;
+    } else h += idx.map(i => groupHtml(a, i)).join('');
+  } else if (a) h += `<div class="text-sm text-neutral-400 mb-3">此區主要駁腳為嶼巴／區內巴士／輕鐵（詳見下方攻略卡），亦可於下面自行新增九巴／城巴／小巴站點。</div>`;
   else h += `<div class="text-sm text-neutral-400 mb-3">此自訂地區暫無內置站點庫，可於下面新增常用站點。</div>`;
   const fv = favDefs();
   h += `<div class="flex items-center justify-between mb-2"><div class="font-extrabold">⭐ 我的收藏站點（${fv.length}）</div>${fv.length ? '<button class="btn btn-sm" data-act="busFavAll">🔄 全部</button>' : ''}</div>`;
@@ -399,6 +517,7 @@ function pickerHtml() {
 function renderBus() {
   const b = $('#busBox'); if (b) b.innerHTML = busHtml();
   const p = $('#busPicker'); if (p) p.innerHTML = pickerHtml();
+  const pin = $('#pinBus'); if (pin) pin.innerHTML = pinHtml();
 }
 const GUIDE_STYLE = {
   cover: ['#22c55e', 'text-green-400', '🌂 有蓋天橋捷徑（綠卡）'],
@@ -432,11 +551,11 @@ function viewNav() {
       : `<div class="text-neutral-400">未開工。到「時薪記帳」按開始開工。</div>`}
   </section>
   <section class="card mb-3">
-    <div class="lbl mb-2">分區</div>
-    <div class="grid grid-cols-4 gap-2 mb-3">${regions.map(r => `<button class="chip justify-center px-1 ${r === curRegion ? 'on' : ''}" data-act="navRegion" data-v="${r}">${r}</button>`).join('')}</div>
+    <div class="flex items-center justify-between mb-2"><div class="lbl">foodpanda 官方 34 戰區</div>${a && a.fp ? `<span class="text-xs font-bold text-pink-400">${esc(a.fp)}</span>` : ''}</div>
+    <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 mb-3">${regions.map(r => `<button class="chip justify-center px-2 text-sm ${r === curRegion ? 'on' : ''}" data-act="navRegion" data-v="${r}">${r}</button>`).join('')}</div>
     <div class="flex flex-wrap gap-2 mb-3">${inRegion.map(x => `<button class="chip ${x === cur ? 'on' : ''}" data-act="navDistrict" data-v="${esc(x)}">${esc(x)}</button>`).join('')}</div>
-    <div class="lbl mb-1">或用下拉選單快速切換</div>
-    <select class="inp" data-nav="area">${REGIONS.map(r => `<optgroup label="${r}">${AREAS.filter(x => x.region === r).map(x => `<option ${x.name === cur ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</optgroup>`).join('')}${cust.length ? `<optgroup label="自訂">${cust.map(x => `<option ${x === cur ? 'selected' : ''}>${esc(x)}</option>`).join('')}</optgroup>` : ''}</select>
+    <div class="lbl mb-1">或用下拉選單快速切換（全港 34 區）</div>
+    <select class="inp" data-nav="area">${REGIONS.map(r => `<optgroup label="${r}">${AREAS.filter(x => x.region === r).map(x => `<option value="${esc(x.name)}" ${x.name === cur ? 'selected' : ''}>${esc(x.name)} (${esc(x.fp)})</option>`).join('')}</optgroup>`).join('')}${cust.length ? `<optgroup label="自訂">${cust.map(x => `<option value="${esc(x)}" ${x === cur ? 'selected' : ''}>${esc(x)}</option>`).join('')}</optgroup>` : ''}</select>
   </section>
   <section class="card mb-3">
     <div class="font-extrabold mb-2">🚌 實時到站 · ${esc(cur)}（最近 3 班）</div>
@@ -602,6 +721,24 @@ function viewCod() {
 }
 
 /* ================= 更份鬧鐘 ================= */
+const WEEKDAYS = ['星期日', '星期一', '星期二', '星期三', '星期四', '星期五', '星期六'];
+function nextWeeklyGrab(wg, refNow) {
+  const now = new Date(refNow || Date.now());
+  const [hh, mm] = (wg.time || '21:00').split(':').map(n => parseInt(n, 10) || 0);
+  const target = new Date(now.getFullYear(), now.getMonth(), now.getDate(), hh, mm, 0, 0);
+  let diff = (wg.day - now.getDay() + 7) % 7;
+  if (diff === 0 && target.getTime() <= now.getTime()) diff = 7;
+  target.setDate(target.getDate() + diff);
+  return target;
+}
+function toLocalInputVal(d) {
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+function fmtDaysDur(ms) {
+  ms = Math.max(0, ms);
+  const d = Math.floor(ms / 86400000);
+  return (d > 0 ? `${d} 天 ` : '') + fmtDur(ms % 86400000);
+}
 function shiftTimes(sh) {
   const s = new Date(`${sh.date}T${sh.start}`).getTime();
   let e = new Date(`${sh.date}T${sh.end}`).getTime();
@@ -616,10 +753,29 @@ function viewAlarm() {
   const now = Date.now(), perm = 'Notification' in window ? Notification.permission : 'unsupported';
   const list = S.shifts.slice().sort((a, b) => shiftTimes(a).s - shiftTimes(b).s);
   const up = list.filter(x => shiftTimes(x).e > now), past = list.filter(x => shiftTimes(x).e <= now);
-  const ad = S.alarmDefaults;
+  const ad = S.alarmDefaults, wg = S.weeklyGrab;
+  const nextWg = nextWeeklyGrab(wg, now);
+  const nextWgTs = nextWg.getTime();
+  const nextWgStr = nextWg.toLocaleString('zh-HK', { month: 'numeric', day: 'numeric', weekday: 'short', hour: '2-digit', minute: '2-digit' });
   let h = '';
   if (perm !== 'granted') h += `<section class="card mb-3 border-amber-500"><div class="font-bold mb-2">🔔 ${perm === 'denied' ? '通知已被封鎖，請喺瀏覽器／系統設定開啟' : perm === 'unsupported' ? '此瀏覽器不支援通知（仍會顯示畫面提示）' : '需要開啟通知權限先會提醒你'}</div>
     ${perm === 'default' ? '<button class="btn btn-warn w-full" data-act="askNotif">啟用通知</button>' : ''}</section>`;
+  h += `<section class="card mb-3" style="border:2px solid ${wg.enabled ? '#f59e0b' : '#404040'}">
+    <div class="flex items-center justify-between gap-2 mb-1">
+      <div class="font-extrabold text-amber-400">⏰ 每週固定搶更倒數</div>
+      <button class="chip text-xs ${wg.enabled ? 'on' : ''}" style="min-height:48px;padding:0 12px" data-act="toggleWeeklyGrab">${wg.enabled ? '🔔 循環提醒：開' : '🔕 已暫停'}</button>
+    </div>
+    <div class="text-sm text-neutral-300">逢${WEEKDAYS[wg.day]} ${esc(wg.time)} 放更（下一次：<b>${esc(nextWgStr)}</b>）</div>
+    <div class="big text-center text-3xl my-2 ${wg.enabled ? 'text-amber-400' : 'text-neutral-500'}" id="weeklyCd" data-wg-ts="${nextWgTs}">${fmtDaysDur(nextWgTs - now)}</div>
+    <div class="text-xs text-center text-neutral-400 mb-3">提前 ${wg.remindMin} 分鐘發送瀏覽器通知及震動提醒</div>
+    <details><summary class="btn btn-sm w-full">⚙️ 自訂每週搶更時間／提前提醒</summary>
+      <div class="grid grid-cols-3 gap-2 mt-3">
+        <div><div class="lbl">星期</div><select class="inp text-base" data-wg="day">${WEEKDAYS.map((w, i) => `<option value="${i}" ${wg.day === i ? 'selected' : ''}>${w}</option>`).join('')}</select></div>
+        <div><div class="lbl">放更時間</div><input type="time" class="inp text-base" data-wg="time" value="${esc(wg.time)}"></div>
+        <div><div class="lbl">提前(分)</div><input type="number" inputmode="numeric" class="inp text-base" data-wg="remindMin" value="${wg.remindMin}"></div>
+      </div>
+    </details>
+  </section>`;
   h += `<section class="card mb-3"><div class="font-extrabold mb-2">➕ 新增更份</div>
     <div class="flex flex-wrap gap-2 mb-2">${S.platforms.map(p => `<button class="chip justify-center ${S.pick.platform === p ? 'on' : ''}" data-act="pickPlatform" data-v="${p}">${esc(p)}</button>`).join('')}</div>
     <div class="grid grid-cols-2 gap-2 mb-2">
@@ -630,7 +786,7 @@ function viewAlarm() {
       <div><div class="lbl">提前幾多分鐘出門提示</div><input id="shLeave" type="number" inputmode="numeric" class="inp" value="${ad.leaveMin}"></div>
       <div><div class="lbl">搶更前幾多分鐘提醒</div><input id="shBookRem" type="number" inputmode="numeric" class="inp" value="${ad.bookRemind}"></div>
     </div>
-    <div class="lbl">搶更時間（平台開放排更時間，可留空）</div><input id="shBook" type="datetime-local" class="inp mb-3">
+    <div class="lbl">搶更時間（預設自動帶入下一個${WEEKDAYS[wg.day]} ${esc(wg.time)}，可自訂或清空）</div><input id="shBook" type="datetime-local" class="inp mb-3" value="${toLocalInputVal(nextWg)}">
     <button class="btn btn-primary w-full" data-act="addShift">儲存更份</button></section>`;
   h += `<h2 class="font-extrabold mb-2">📅 即將更份（${up.length}）</h2>`;
   h += up.length ? `<div class="grid gap-2 mb-3">${up.map(shiftCard).join('')}</div>` : `<div class="card text-neutral-400 text-center mb-3">暫無更份</div>`;
@@ -654,6 +810,15 @@ function shiftCard(sh) {
 }
 function updateCountdowns() {
   const now = Date.now();
+  const wgEl = document.getElementById('weeklyCd');
+  if (wgEl) {
+    let ts = +wgEl.dataset.wgTs;
+    if (now >= ts) {
+      ts = nextWeeklyGrab(S.weeklyGrab, now + 1000).getTime();
+      wgEl.dataset.wgTs = ts;
+    }
+    wgEl.textContent = fmtDaysDur(ts - now);
+  }
   document.querySelectorAll('[data-cd]').forEach(el => {
     const s = +el.dataset.cd, e = +el.dataset.end;
     el.textContent = now >= e ? '已結束' : now >= s ? '🟢 進行中' : '距離開工 ' + fmtDur(s - now);
@@ -675,6 +840,23 @@ async function notify(title, body, tag) {
 }
 function checkAlarms() {
   const now = Date.now(); let changed = false;
+  // 每週固定搶更循環提醒（檢查剛過去 10 分鐘內或剛到點的那一次）
+  const wg = S.weeklyGrab;
+  if (wg && wg.enabled) {
+    wg.fired = wg.fired || {};
+    const target = nextWeeklyGrab(wg, now - 10 * 60000);
+    const ts = target.getTime(), occKey = toLocalInputVal(target);
+    const fireWg = (k, t, title, body) => {
+      const fk = occKey + '|' + k;
+      if (wg.fired[fk] || now < t) return;
+      wg.fired[fk] = true; changed = true;
+      if (now - t < 10 * 60000) notify(title, body, 'wg_' + fk);
+    };
+    if (wg.remindMin > 0) fireWg('pre', ts - wg.remindMin * 60000, `⏰ 準備搶更！仲有 ${wg.remindMin} 分鐘`, `每週${WEEKDAYS[wg.day]} ${wg.time} 放更就快開始，準備好開 App！`);
+    fireWg('go', ts, `🔥 開搶更份！${WEEKDAYS[wg.day]} ${wg.time}`, '平台放更時間到，立即搶更！');
+    // 清理超過 30 日的舊觸發記錄
+    Object.keys(wg.fired).forEach(k => { if (k < todayStr().slice(0, 7) && Object.keys(wg.fired).length > 20) { delete wg.fired[k]; changed = true; } });
+  }
   for (const sh of S.shifts) {
     sh.fired = sh.fired || {};
     const { s } = shiftTimes(sh), leaveTs = s - sh.leaveMin * 60000;
@@ -761,17 +943,24 @@ const A = {
   mapFull: () => setFs(!ui.fs),
   mapLocate: () => { if (ui.pos && ui.map) ui.map.setView([ui.pos.lat, ui.pos.lng], 17); else { startGps(true); toast('定位中…請允許定位權限'); } },
   mapArea: () => { const a = areaOf(curArea()); if (a && a.c && ui.map) ui.map.setView(a.c, 15); },
-  mapCover: () => {
-    ui.cover = !ui.cover; syncCoverBtn();
-    if (ui.cover) loadCover();
-    else { if (ui.coverLayer && ui.map) ui.map.removeLayer(ui.coverLayer); ui.coverLayer = null; ui.coverIds = null; setMapMsg(''); }
+  mapBase: () => {
+    S.pick.baseMap = S.pick.baseMap === 'osm' ? 'carto' : 'osm';
+    save(); applyBaseMap();
+    const label = S.pick.baseMap === 'osm' ? 'OSM 標準暗黑（免 Key）' : 'CartoDB Dark（免 Key）';
+    setMapMsg('🗺️ 底圖：' + label); toast('🗺️ 已切換底圖：' + label);
   },
-  mapBus: () => { if (ui.fs) setFs(false); setTimeout(() => { const b = $('#busBox'); if (b) b.scrollIntoView({ behavior: 'smooth', block: 'start' }); }, 120); },
+  mapLayer: el => {
+    const k = el.dataset.k; S.pick.layers[k] = !S.pick.layers[k]; save();
+    if (ui.map && ui.lg) { if (S.pick.layers[k]) ui.lg[k].addTo(ui.map); else ui.map.removeLayer(ui.lg[k]); }
+    syncLayerBtns();
+    if (S.pick.layers[k]) loadLayers();
+  },
+  mapBus: () => { if (ui.fs) setFs(false); setTimeout(() => { const b = $('#routeBox'); if (b) b.scrollIntoView({ behavior: 'smooth', block: 'start' }); }, 120); },
   destSearch: async () => {
     const q = ($('#destQ') || {}).value; if (!q || !q.trim()) return toast('請輸入目的地');
     ui.dest = { loading: true }; $('#destBox').innerHTML = destHtml();
-    try { const a = areaOf(curArea()); ui.dest = { list: await geocode(q.trim() + ' 香港', a && a.c, 5) }; }
-    catch (e) { ui.dest = { err: e.message === 'Failed to fetch' ? '網絡錯誤' : e.message }; }
+    try { const a = areaOf(curArea()); ui.dest = { list: await smartSearch(q.trim(), a && a.c, 8) }; }
+    catch (e) { ui.dest = { err: errMsg(e, '暫時未能搜尋地址，請檢查網絡後重試') }; }
     const b = $('#destBox'); if (b) b.innerHTML = destHtml();
   },
   destPick: el => {
@@ -783,11 +972,12 @@ const A = {
     const a = areaOf(curArea()), bias = a && a.c;
     ui.route = { status: 'loading' }; renderRoute();
     try {
-      const o = (await geocode(el.dataset.o + ' 香港', bias, 1))[0], d = (await geocode(el.dataset.t + ' 香港', bias, 1))[0];
+      const o = (await smartSearch(el.dataset.o, bias, 1))[0];
+      const d = (await smartSearch(el.dataset.t, bias, 1))[0];
       if (!o || !d) throw new Error('搵唔到地點座標，請改用搜尋框');
-      analyze({ ...o, name: el.dataset.o }, { ...d, name: el.dataset.t });
+      analyze({ ...o, name: el.dataset.o }, { ...d, name: el.dataset.t, full: d.full });
       const h = $('#mapHost'); if (h) h.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    } catch (e) { ui.route = { status: 'err', msg: e.message === 'Failed to fetch' ? '網絡錯誤' : e.message }; renderRoute(); }
+    } catch (e) { ui.route = { status: 'err', msg: errMsg(e, '路線分析失敗，請稍後重試') }; renderRoute(); }
   },
   routeFromGps: () => { if (ui.route && ui.route.to && ui.pos) analyze(ui.pos, ui.route.to); },
   routeClear: () => {
@@ -805,7 +995,7 @@ const A = {
     if (!route) return toast('請輸入路線號');
     ui.picker = { loading: true }; renderBus();
     try { const rg = ($('#busReg') || {}).value; ui.picker = { dirs: await loadRoute(co, route, rg ? [rg] : undefined), sel: 0 }; }
-    catch (e) { ui.picker = { err: e.message === 'Failed to fetch' ? '網絡錯誤，請檢查連線' : e.message }; }
+    catch (e) { ui.picker = { err: errMsg(e, '網絡錯誤，請檢查連線') }; }
     renderBus();
   },
   busDir: el => { ui.picker.sel = +el.dataset.i; renderBus(); },
@@ -862,6 +1052,11 @@ const A = {
   },
   /* alarm */
   askNotif: async () => { if ('Notification' in window) { await Notification.requestPermission(); render(); } },
+  toggleWeeklyGrab: () => {
+    S.weeklyGrab.enabled = !S.weeklyGrab.enabled; save(); render();
+    toast(S.weeklyGrab.enabled ? `🔔 已開啟每週${WEEKDAYS[S.weeklyGrab.day]} ${S.weeklyGrab.time} 搶更提醒` : '🔕 已暫停每週固定搶更提醒');
+    if (S.weeklyGrab.enabled && 'Notification' in window && Notification.permission === 'default') toast('記得按「啟用通知」先收到系統提醒');
+  },
   addShift: () => {
     const g = id => $(id).value;
     const sh = { id: uid(), platform: S.pick.platform, date: g('#shDate'), start: g('#shStart'), end: g('#shEnd'), district: g('#shDist'),
@@ -900,6 +1095,13 @@ document.addEventListener('input', e => {
 document.addEventListener('change', e => {
   const t = e.target;
   if (t.dataset.nav === 'area') { S.pick.navArea = t.value; save(); render(); return; }
+  if (t.dataset.wg) {
+    const k = t.dataset.wg;
+    if (k === 'day') S.weeklyGrab.day = parseInt(t.value, 10) || 0;
+    else if (k === 'time' && t.value) S.weeklyGrab.time = t.value;
+    else if (k === 'remindMin') S.weeklyGrab.remindMin = Math.max(0, parseInt(t.value, 10) || 0);
+    save(); render(); toast('✅ 已更新每週固定搶更設定'); return;
+  }
   if (t.dataset.limit) { const v = parseFloat(t.value); if (v > 0) { S.cod.limits[t.dataset.limit] = v; save(); toast('已更新上限'); } }
 });
 $('#importFile').addEventListener('change', e => {
@@ -917,7 +1119,7 @@ $('#importFile').addEventListener('change', e => {
   rd.readAsText(f);
 });
 
-/* ================= 微導航地圖 (Leaflet + Overpass + Nominatim + Open-Meteo) ================= */
+/* ================= 微導航地圖 (Leaflet + 4 步兵圖層 + ALS/Nominatim + Open-Meteo) ================= */
 const MAPK = 'hkwc.cache'; // 地圖快取獨立存放（不計入 JSON 備份）
 function cacheAll() { try { return JSON.parse(localStorage.getItem(MAPK)) || {}; } catch (_) { return {}; } }
 function cacheGet(k, ttl) { const o = cacheAll()[k]; return o && Date.now() - o.t < ttl ? o.v : null; }
@@ -930,24 +1132,55 @@ function cacheSet(k, v) {
     catch (_) { ks.slice(0, Math.ceil(ks.length / 2)).forEach(x => delete o[x]); }
   }
 }
-const DAY = 86400000;
+const DAY = 86400000, MAP_H = '300px';
 const hv = (a, b) => { const R = 6371000, r = Math.PI / 180, dl = (b.lat - a.lat) * r, dn = (b.lng - a.lng) * r; const x = Math.sin(dl / 2) ** 2 + Math.cos(a.lat * r) * Math.cos(b.lat * r) * Math.sin(dn / 2) ** 2; return 2 * R * Math.asin(Math.sqrt(x)); };
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
+/* ---- 4 種步兵實用圖層 ---- */
+const LAYERS = {
+  cool: { icon: '❄️', label: '冷氣', color: '#7dd3fc', desc: '冷氣商場通道' },
+  cover: { icon: '🌂', label: '有蓋', color: '#39ff14', desc: '有蓋天橋／隧道' },
+  lift: { icon: '🛗', label: '𨋢梯', color: '#facc15', desc: '升降機／扶手梯' },
+  steps: { icon: '⛰️', label: '斜路', color: '#ef4444', desc: '樓梯／大斜路' }
+};
+const anyLayer = () => Object.keys(LAYERS).some(k => S.pick.layers[k]);
+
 function buildHost() {
   const el = document.createElement('div');
-  el.id = 'mapHost'; el.className = 'relative rounded-2xl overflow-hidden border border-neutral-700 mb-3'; el.style.height = '280px';
-  const b = (act, id, txt, t) => `<button id="${id}" class="btn px-0" style="width:48px;background:rgba(23,23,23,.92)" data-act="${act}" title="${t}" aria-label="${t}">${txt}</button>`;
+  el.id = 'mapHost'; el.className = 'relative rounded-2xl overflow-hidden border border-neutral-700 mb-3'; el.style.height = MAP_H;
+  const side = (act, id, txt, t) => `<button id="${id}" class="btn px-0" style="width:48px;background:rgba(23,23,23,.92)" data-act="${act}" title="${t}" aria-label="${t}">${txt}</button>`;
+  const lay = Object.entries(LAYERS).map(([k, v]) => `<button id="btnL_${k}" class="btn px-0 flex-1" style="flex-direction:column;gap:0;line-height:1.1;font-size:12px;background:rgba(23,23,23,.92)" data-act="mapLayer" data-k="${k}" title="${v.desc}"><span style="font-size:16px">${v.icon}</span>${v.label}</button>`).join('');
   el.innerHTML = `<div id="map" style="position:absolute;inset:0;z-index:0;background:#111"></div>
-    <div class="absolute flex flex-col gap-2" style="z-index:10;right:8px;top:calc(8px + env(safe-area-inset-top))">${b('mapFull', 'btnFull', '⛶', '全螢幕')}${b('mapLocate', 'btnLocate', '📍', '置中目前位置')}${b('mapArea', 'btnArea', '🎯', '切換至戰區中心')}${b('mapCover', 'btnCover', '🌂', '顯示有蓋天橋／連廊')}</div>
-    <div id="mapMsg" class="absolute text-xs font-bold rounded-lg px-2 py-1 bg-black/80 text-green-300" style="z-index:10;left:8px;top:calc(8px + env(safe-area-inset-top));display:none"></div>
-    <div id="mapInfo" class="absolute" style="z-index:10;left:8px;right:64px;bottom:8px"></div>`;
+    <div class="absolute flex gap-1" style="z-index:10;left:8px;right:64px;top:calc(8px + env(safe-area-inset-top))">${lay}</div>
+    <div class="absolute flex flex-col gap-2" style="z-index:10;right:8px;top:calc(8px + env(safe-area-inset-top))">${side('mapFull', 'btnFull', '⛶', '展開／收合全螢幕')}${side('mapLocate', 'btnLocate', '📍', '置中目前位置')}${side('mapArea', 'btnArea', '🎯', '切換至戰區中心')}${side('mapBase', 'btnBase', '🗺️', '切換 Carto / OSM 暗黑底圖')}</div>
+    <div id="mapMsg" class="absolute text-xs font-bold rounded-lg px-2 py-1 bg-black/80 text-green-300" style="z-index:10;left:8px;top:calc(64px + env(safe-area-inset-top));display:none"></div>
+    <div id="mapInfo" class="absolute" style="z-index:10;left:8px;right:64px;bottom:34px"></div>
+    <div id="mapLegend" class="absolute flex flex-wrap gap-x-2 text-[11px] font-bold rounded-lg px-2 py-0.5 bg-black/75" style="z-index:10;left:8px;right:64px;bottom:6px"></div>`;
   return el;
 }
 function setMapMsg(t) {
   const m = $('#mapMsg'); if (!m) return;
   m.textContent = t; m.style.display = t ? 'block' : 'none';
   clearTimeout(ui.msgT); if (t) ui.msgT = setTimeout(() => { m.style.display = 'none'; }, 6000);
+}
+function syncLayerBtns() {
+  Object.entries(LAYERS).forEach(([k, v]) => {
+    const on = S.pick.layers[k], b = $('#btnL_' + k);
+    if (b) { b.style.background = on ? v.color : 'rgba(23,23,23,.92)'; b.style.color = on ? '#111' : '#f5f5f5'; b.style.borderColor = on ? v.color : '#404040'; }
+  });
+  const sw = { cool: '<i style="display:inline-block;width:14px;height:4px;background:#7dd3fc;vertical-align:middle"></i>', cover: '<i style="display:inline-block;width:14px;height:4px;background:#39ff14;vertical-align:middle"></i>',
+    lift: '<i style="display:inline-block;width:10px;height:10px;border-radius:50%;background:#facc15;vertical-align:middle"></i>', steps: '<i style="display:inline-block;width:14px;border-top:3px dashed #ef4444;vertical-align:middle"></i>' };
+  const lg = $('#mapLegend');
+  if (lg) lg.innerHTML = Object.entries(LAYERS).map(([k, v]) => `<span style="color:${S.pick.layers[k] ? '#fff' : '#737373'}">${sw[k]} ${v.label}</span>`).join('') + `<span class="text-neutral-400">· ${S.pick.baseMap === 'osm' ? 'OSM暗黑' : 'Carto暗黑'}</span>`;
+}
+function applyBaseMap() {
+  if (!ui.map || !ui.baseLayers) return;
+  const k = S.pick.baseMap === 'osm' ? 'osm' : 'carto';
+  Object.entries(ui.baseLayers).forEach(([id, lyr]) => {
+    if (id === k) { if (!ui.map.hasLayer(lyr)) lyr.addTo(ui.map); }
+    else { if (ui.map.hasLayer(lyr)) ui.map.removeLayer(lyr); }
+  });
+  syncLayerBtns();
 }
 function mountMap() {
   const slot = $('#mapSlot');
@@ -963,25 +1196,33 @@ function mountMap() {
     if (ui.mapArea !== cur) { ui.mapArea = cur; const a = areaOf(cur); if (a && a.c) ui.map.setView(a.c, 15); }
   }
   if (ui.gpsResume) { ui.gpsResume = false; startGps(false); }
-  syncCoverBtn(); updateMapInfo();
+  syncLayerBtns(); updateMapInfo();
 }
 function initMap() {
   if (typeof L === 'undefined') { $('#map').innerHTML = '<div class="p-4 text-neutral-400 text-sm">地圖元件未載入（首次使用需連線下載 Leaflet）。</div>'; return; }
   const cur = curArea(), a = areaOf(cur); ui.mapArea = cur;
   const m = ui.map = L.map('map', { zoomControl: false, attributionControl: true }).setView(a && a.c ? a.c : [22.3193, 114.1694], 15);
-  L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', { subdomains: 'abcd', maxZoom: 19, attribution: '© OpenStreetMap © CARTO' }).addTo(m);
+  // 免 API Key 標準圖磚：移除 {r} 並設 detectRetina: false；另備 OSM 標準圖磚＋CSS 暗黑濾鏡
+  ui.baseLayers = {
+    carto: L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png', { subdomains: 'abcd', maxZoom: 19, detectRetina: false, attribution: '© OpenStreetMap © CARTO' }),
+    osm: L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, detectRetina: false, className: 'osm-dark-tiles', attribution: '© OpenStreetMap' })
+  };
+  applyBaseMap();
   m.attributionControl.setPrefix(false);
-  let tm; m.on('moveend', () => { clearTimeout(tm); if (ui.cover) tm = setTimeout(loadCover, 800); });
+  m.createPane('routePane').style.zIndex = 450;
+  ui.lg = {}; ui.items = new Map();
+  Object.keys(LAYERS).forEach(k => { ui.lg[k] = L.layerGroup(); if (S.pick.layers[k]) ui.lg[k].addTo(m); });
+  let tm; m.on('moveend', () => { clearTimeout(tm); if (anyLayer()) tm = setTimeout(loadLayers, 800); });
+  if (anyLayer()) setTimeout(loadLayers, 300);
   if (ui.route && ui.route.status === 'done') drawRoute();
 }
 function setFs(v) {
   const h = ui.mapHost; if (!h) return; ui.fs = v;
   if (v) { Object.assign(h.style, { position: 'fixed', inset: '0', height: '100%', zIndex: 45, borderRadius: '0' }); h.classList.remove('mb-3'); document.body.style.overflow = 'hidden'; }
-  else { Object.assign(h.style, { position: 'relative', inset: 'auto', height: '280px', zIndex: 'auto', borderRadius: '' }); h.classList.add('mb-3'); document.body.style.overflow = ''; }
+  else { Object.assign(h.style, { position: 'relative', inset: 'auto', height: MAP_H, zIndex: 'auto', borderRadius: '' }); h.classList.add('mb-3'); document.body.style.overflow = ''; }
   const b = $('#btnFull'); if (b) b.textContent = v ? '✕' : '⛶';
   setTimeout(() => ui.map && ui.map.invalidateSize(), 60);
 }
-function syncCoverBtn() { const b = $('#btnCover'); if (b) { b.style.background = ui.cover ? '#39ff14' : 'rgba(23,23,23,.92)'; b.style.borderColor = ui.cover ? '#39ff14' : '#404040'; } }
 
 /* ---- GPS ---- */
 function startGps(center) {
@@ -993,73 +1234,217 @@ function startGps(center) {
     if (!ui.map) return;
     const ll = [ui.pos.lat, ui.pos.lng];
     if (!ui.me) {
-      ui.meAcc = L.circle(ll, { radius: ui.pos.acc, color: '#3b82f6', weight: 1, fillOpacity: .12 }).addTo(ui.map);
-      ui.me = L.circleMarker(ll, { radius: 8, color: '#fff', weight: 3, fillColor: '#3b82f6', fillOpacity: 1 }).addTo(ui.map);
+      ui.meAcc = L.circle(ll, { radius: ui.pos.acc, color: '#3b82f6', weight: 1, fillOpacity: .12, interactive: false }).addTo(ui.map);
+      ui.me = L.circleMarker(ll, { radius: 8, color: '#fff', weight: 3, fillColor: '#3b82f6', fillOpacity: 1, interactive: false }).addTo(ui.map);
     } else { ui.me.setLatLng(ll); ui.meAcc.setLatLng(ll).setRadius(ui.pos.acc); }
     if (ui.centerOnFix) { ui.centerOnFix = false; ui.map.setView(ll, 17); }
-    const rb = $('#routeBox'); if (rb && ui.route && ui.route.status === 'done' && !ui.routeGpsShown) { ui.routeGpsShown = true; renderRoute(); }
+    if (ui.route && ui.route.status === 'done' && !ui.routeGpsShown) { ui.routeGpsShown = true; renderRoute(); }
   }, err => { ui.watch = null; toast('未能取得定位：' + (err.code === 1 ? '請允許定位權限' : err.message)); }, { enableHighAccuracy: true, maximumAge: 5000, timeout: 20000 });
 }
 
-/* ---- 有蓋天橋圖層 (Overpass) ---- */
-async function loadCover() {
-  const m = ui.map; if (!m || !ui.cover) return;
+/* ---- 空間數據：香港政府 CSDI 三維行人道路網 WFS 優先 → Overpass API 無縫後備 ---- */
+const CSDI_PED = 'https://portal.csdi.gov.hk/server/services/common/landsd_rcd_1637222018065_52265/MapServer/WFSServer';
+const OVERPASS = ['https://maps.mail.ru/osm/tools/overpass/api/interpreter', 'https://overpass-api.de/api/interpreter'];
+
+async function csdiPedFetch(s, w, n, e) {
+  const url = `${CSDI_PED}?service=WFS&version=2.0.0&request=GetFeature&typeNames=csdi:PedestrianRoute&outputFormat=GEOJSON&srsName=EPSG:4326&count=3000&bbox=${s},${w},${n},${e},urn:ogc:def:crs:EPSG::4326`;
+  const j = await jfetch(url, { timeout: 10000 });
+  const out = [];
+  for (const f of (j.features || [])) {
+    const p = f.properties || {}, g = f.geometry; if (!g) continue;
+    const ft = +p.FeatureType, loc = +p.Location, wp = +p.WeatherProof, grad = Math.abs(+p.Gradient || 0);
+    let k = null, t = null;
+    if (ft === 10) { k = 'lift'; t = 'e'; }
+    else if (ft === 8 || ft === 9) { k = 'lift'; t = 's'; }
+    else if (ft === 12 || grad >= 0.08) { k = 'steps'; }
+    else if (loc === 2) { k = 'cool'; }
+    else if (ft === 2 || ft === 3 || ft === 4 || wp === 1) { k = 'cover'; }
+    if (!k) continue;
+    const lines = g.type === 'LineString' ? [g.coordinates] : g.type === 'MultiLineString' ? g.coordinates : [];
+    lines.forEach((ln, idx) => {
+      const pts = ln.map(c => [+c[1].toFixed(5), +c[0].toFixed(5)]);
+      if (!pts.length) return;
+      out.push({ id: `cs${p.OBJECTID || f.id}_${idx}`, k, t, g: k === 'lift' ? [pts[Math.floor(pts.length / 2)]] : pts });
+    });
+  }
+  return out;
+}
+function classifyOsm(el) {
+  const t = el.tags || {}, id = el.type[0] + el.id;
+  if (el.type === 'node') return t.highway === 'elevator' ? { id, k: 'lift', t: 'e', g: [[el.lat, el.lon]] } : null;
+  const pts = (el.geometry || []).map(p => [+p.lat.toFixed(5), +p.lon.toFixed(5)]);
+  if (!pts.length) return null;
+  const mid = [pts[Math.floor(pts.length / 2)]];
+  if (t.highway === 'elevator') return { id, k: 'lift', t: 'e', g: mid };
+  if (t.highway === 'steps') return t.conveying && t.conveying !== 'no' ? { id, k: 'lift', t: 's', g: mid } : { id, k: 'steps', g: pts };
+  const m = String(t.incline || '').match(/(-?\d+(?:\.\d+)?)\s*(%|°)?/);
+  if (m) { let v = Math.abs(+m[1]); if (m[2] === '°') v = Math.tan(v * Math.PI / 180) * 100; if (v >= 8) return { id, k: 'steps', g: pts }; }
+  if (t.indoor === 'yes' || t.highway === 'corridor') return { id, k: 'cool', g: pts };
+  if (t.covered === 'yes' || (t.bridge && t.bridge !== 'no') || (t.tunnel && t.tunnel !== 'no')) return { id, k: 'cover', g: pts };
+  return null;
+}
+async function overpassFetch(s, w, n, e) {
+  const bb = `(${s},${w},${n},${e})`;
+  const q = `[out:json][timeout:10];(way["highway"="footway"]["covered"="yes"]${bb};way["highway"="footway"]["bridge"="yes"]${bb};way["highway"="footway"]["tunnel"="yes"]${bb};way["highway"="pedestrian"]["covered"="yes"]${bb};way["highway"="pedestrian"]["bridge"="yes"]${bb};way["highway"="footway"]["indoor"="yes"]${bb};way["highway"="corridor"]${bb};way["highway"="steps"]${bb};node["highway"="elevator"]${bb};way["highway"="elevator"]${bb};);out geom;`;
+  let lastErr;
+  for (const ep of OVERPASS) {
+    try {
+      const j = await jfetch(ep, { method: 'POST', timeout: 15000, headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: 'data=' + encodeURIComponent(q) });
+      if (!Array.isArray(j.elements)) throw new Error('Overpass 格式錯誤');
+      return j.elements.map(classifyOsm).filter(Boolean);
+    } catch (err) { lastErr = err; }
+  }
+  throw lastErr;
+}
+async function fetchLayerData(s, w, n, e) {
+  try {
+    const d = await csdiPedFetch(s, w, n, e);
+    if (d.length) return { data: d, src: '政府 CSDI 三維路網' };
+  } catch (_) { /* CORS／逾時 → 無縫切換 Overpass */ }
+  return { data: await overpassFetch(s, w, n, e), src: 'OSM Overpass' };
+}
+const liftIcon = t => L.divIcon({ className: '', iconSize: [26, 26], html: `<div style="width:26px;height:26px;border-radius:50%;background:#facc15;color:#111;font-weight:900;font-size:13px;display:flex;align-items:center;justify-content:center;border:2px solid #000">${t === 's' ? '梯' : '𨋢'}</div>` });
+function drawItem(it) {
+  const D = LAYERS[it.k]; let lyr;
+  if (it.k === 'lift') lyr = L.marker(it.g[0], { icon: liftIcon(it.t), interactive: false, keyboard: false });
+  else lyr = L.polyline(it.g, { color: D.color, weight: it.k === 'steps' ? 5 : 6, opacity: it.k === 'cool' ? .85 : it.k === 'cover' ? .65 : .9, dashArray: it.k === 'steps' ? '8 8' : null, lineCap: 'round', interactive: false });
+  ui.lg[it.k].addLayer(lyr);
+}
+async function loadLayers() {
+  const m = ui.map; if (!m || !ui.lg || !anyLayer()) return;
   if (m.getZoom() < 15) return setMapMsg('請放大地圖至街道級別（≥15）');
   const b = m.getBounds(), f = v => Math.floor(v * 100) / 100, c = v => Math.ceil(v * 100) / 100;
   const s = f(b.getSouth()), w = f(b.getWest()), n = c(b.getNorth()), e = c(b.getEast());
-  if (n - s > 0.07 || e - w > 0.09) return setMapMsg('範圍太大，請放大地圖');
-  const key = `ov|${s}|${w}|${n}|${e}`;
-  let data = cacheGet(key, 14 * DAY);
-  if (!data) {
-    setMapMsg('⏳ 查詢有蓋天橋…');
-    const bb = `(${s},${w},${n},${e})`;
-    const q = `[out:json][timeout:25];(way["highway"="footway"]["covered"="yes"]${bb};way["highway"="footway"]["bridge"="yes"]${bb};way["highway"="corridor"]${bb};);out geom;`;
-    try {
-      const j = await jfetch('https://overpass-api.de/api/interpreter', { method: 'POST', timeout: 30000, headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: 'data=' + encodeURIComponent(q) });
-      data = (j.elements || []).filter(x => x.geometry).map(x => ({ id: x.id, g: x.geometry.map(p => [+p.lat.toFixed(5), +p.lon.toFixed(5)]) }));
-      cacheSet(key, data);
-    } catch (err) { return setMapMsg('❌ 天橋資料載入失敗，稍後再試'); }
-  }
-  if (!ui.cover) return;
-  if (!ui.coverLayer) { ui.coverLayer = L.layerGroup().addTo(m); ui.coverIds = new Set(); }
-  data.forEach(wy => { if (ui.coverIds.has(wy.id)) return; ui.coverIds.add(wy.id); L.polyline(wy.g, { color: '#39ff14', weight: 7, opacity: .5, lineCap: 'round', interactive: false }).addTo(ui.coverLayer); });
-  setMapMsg(`🌂 有蓋／天橋通道 ${ui.coverIds.size} 段`);
+  if (n - s > 0.05 || e - w > 0.06) return setMapMsg('範圍太大，請放大地圖');
+  const key = `ly42|${s}|${w}|${n}|${e}`;
+  if (ui.layBusy === key) return; ui.layBusy = key;
+  try {
+    let data = cacheGet(key, 14 * DAY), src = '快取';
+    if (!data) {
+      setMapMsg('⏳ 載入步兵圖層…');
+      try { ({ data, src } = await fetchLayerData(s, w, n, e)); cacheSet(key, data); }
+      catch (_) { return setMapMsg('❌ 圖層資料載入失敗，稍後再試'); }
+    }
+    data.forEach(it => { if (!ui.items.has(it.id)) { ui.items.set(it.id, it); drawItem(it); } });
+    const cnt = {}; ui.items.forEach(it => cnt[it.k] = (cnt[it.k] || 0) + 1);
+    setMapMsg(`${src}：` + Object.keys(LAYERS).map(k => `${LAYERS[k].icon}${cnt[k] || 0}`).join(' '));
+    if (ui.route && ui.route.status === 'done') renderRoute();
+  } finally { ui.layBusy = null; }
 }
 
-/* ---- 搜尋 / 地理編碼 (Nominatim) ---- */
-async function geocode(q, bias, limit) {
-  const key = `geo|${q}|${bias ? bias.join(',') : ''}|${limit || 1}`;
-  let r = cacheGet(key, 30 * DAY); if (r) return r;
-  const run2 = async (q, b) => {
-    const wait = (ui.lastGeo || 0) + 1100 - Date.now(); if (wait > 0) await sleep(wait); // Nominatim 1 req/s
-    ui.lastGeo = Date.now();
-    let url = `https://nominatim.openstreetmap.org/search?format=jsonv2&countrycodes=hk&limit=${limit || 1}&accept-language=zh-HK&q=${encodeURIComponent(q)}`;
-    if (b) { const d = .06; url += `&viewbox=${b[1] - d},${b[0] + d},${b[1] + d},${b[0] - d}&bounded=1`; }
-    return (await jfetch(url)).map(x => ({ lat: +x.lat, lng: +x.lon, name: x.name || x.display_name.split(',')[0], full: x.display_name }));
-  };
-  const base = q.replace(/ 香港$/, '');
-  const variants = [...new Set([q, base, base.replace(/(邨|苑|村|花園|屋邨)$/, '')])].filter(x => x.length >= 2);
-  r = [];
-  for (const v of variants) {
-    if (bias) r = await run2(v, bias);
-    if (!r.length) r = await run2(v, null);
-    if (r.length) break;
+/* ---- 目的地搜尋：政府 ALS 優先 → catch 無縫 Fallback 至 OpenStreetMap Nominatim ＋ 地政總署 GeoInfo ---- */
+const ALS_URLS = ['https://www.als.ogcio.gov.hk/lookup', 'https://www.als.gov.hk/lookup'];
+function hk80ToWgs84(e, n) {
+  const E0 = 836694.05, N0 = 819069.8, l0 = 114.17855555555556 * Math.PI / 180, p0 = 22.312133333333334 * Math.PI / 180;
+  const a = 6378388, f = 1 / 297, e2 = 2 * f - f * f;
+  const M = p => a * ((1 - e2 / 4 - 3 * e2 * e2 / 64) * p - (3 * e2 / 8 + 3 * e2 * e2 / 32) * Math.sin(2 * p) + 15 * e2 * e2 / 256 * Math.sin(4 * p));
+  const Mp = M(p0) + n - N0; let fp = Mp / (a * (1 - e2 / 4 - 3 * e2 * e2 / 64));
+  for (let i = 0; i < 5; i++) fp += (Mp - M(fp)) / (a * (1 - e2) / Math.pow(1 - e2 * Math.sin(fp) ** 2, 1.5));
+  const sp = Math.sin(fp), cp = Math.cos(fp), tp = Math.tan(fp);
+  const nu = a / Math.sqrt(1 - e2 * sp * sp), rho = a * (1 - e2) / Math.pow(1 - e2 * sp * sp, 1.5), psi = nu / rho, x = (e - E0) / nu;
+  const lat = (fp - tp / rho * (x * (e - E0) / 2 - Math.pow(e - E0, 3) / (24 * nu * nu) * (-4 * psi * psi + 9 * psi * (1 - tp * tp) + 12 * tp * tp))) * 180 / Math.PI;
+  const lng = (l0 + (x - x * x * x / 6 * (psi + 2 * tp * tp)) / cp) * 180 / Math.PI;
+  return { lat: +(lat - 5.5 / 3600).toFixed(5), lng: +(lng + 8.8 / 3600).toFixed(5) };
+}
+function alsParse(j) {
+  const out = [], seen = new Set();
+  for (const s of (j.SuggestedAddress || [])) {
+    const p = (s.Address || {}).PremisesAddress; if (!p) continue;
+    const g = p.GeospatialInformation || {}, lat = parseFloat(g.Latitude), lng = parseFloat(g.Longitude);
+    if (isNaN(lat) || isNaN(lng)) continue;
+    const c = p.ChiPremisesAddress || {}, e = p.EngPremisesAddress || {}, st = c.ChiStreet || {};
+    const est = (c.ChiEstate || {}).EstateName || '', bn = c.BuildingName || '';
+    const blk = c.ChiBlock ? `${c.ChiBlock.BlockNo || ''}${c.ChiBlock.BlockDescriptor || ''}` : '';
+    const name = [est, blk, bn && bn !== est ? bn : ''].filter(Boolean).join(' ') || st.StreetName || '地址';
+    const full = [c.Region, (c.ChiDistrict || {}).DcDistrict, st.LocationName, st.StreetName ? st.StreetName + (st.BuildingNoFrom ? st.BuildingNoFrom + '號' : '') : '', est, blk, bn].filter(Boolean).join('');
+    const eb = e.EngBlock ? `${e.EngBlock.BlockDescriptor || ''} ${e.EngBlock.BlockNo || ''}`.trim() : '', es = e.EngStreet || {};
+    const en = [eb, e.BuildingName, (e.EngEstate || {}).EstateName, es.StreetName ? (es.BuildingNoFrom ? es.BuildingNoFrom + ' ' : '') + es.StreetName : '', (e.EngDistrict || {}).DcDistrict].filter(Boolean).join(', ');
+    const k = name + lat + lng; if (seen.has(k)) continue; seen.add(k);
+    out.push({ lat, lng, name, full, en, src: 'ALS', score: (s.ValidationInformation || {}).Score || 0 });
   }
-  if (r.length) cacheSet(key, r);
-  return r;
+  return out.sort((a, b) => b.score - a.score);
+}
+async function alsSearch(q, n) {
+  const key = `als|${q}|${n}`, hit = cacheGet(key, 30 * DAY); if (hit) return hit;
+  const tasks = ALS_URLS.map(base => jfetch(`${base}?q=${encodeURIComponent(q)}&n=${n || 8}`, { timeout: 10000, headers: { Accept: 'application/json' } }).then(j => {
+    const r = alsParse(j); if (!r.length) throw new Error('empty'); return r;
+  }));
+  const r = await Promise.any(tasks);
+  cacheSet(key, r); return r;
+}
+async function landsdSearch(q, limit) {
+  const key = `ld|${q}|${limit || 8}`, hit = cacheGet(key, 30 * DAY); if (hit) return hit;
+  const arr = await jfetch(`https://www.map.gov.hk/gs/api/v1.0.0/locationSearch?q=${encodeURIComponent(q)}`, { timeout: 10000 });
+  if (!Array.isArray(arr)) return [];
+  const out = [], seen = new Set();
+  for (const x of arr) {
+    if (typeof x.x !== 'number' || typeof x.y !== 'number') continue;
+    const { lat, lng } = hk80ToWgs84(x.x, x.y);
+    const name = x.nameZH || x.addressZH || x.nameEN || q;
+    const k = name + lat + lng; if (seen.has(k)) continue; seen.add(k);
+    out.push({ lat, lng, name, full: [x.districtZH, x.addressZH, x.nameZH].filter(Boolean).join(' '), en: [x.nameEN, x.addressEN, x.districtEN].filter(Boolean).join(', '), src: '地政總署' });
+    if (out.length >= (limit || 8)) break;
+  }
+  if (out.length) cacheSet(key, out);
+  return out;
+}
+async function nominatimSearch(q, bias, limit) {
+  const key = `nom|${q}|${bias ? bias.join(',') : ''}|${limit || 8}`, hit = cacheGet(key, 30 * DAY); if (hit) return hit;
+  const parse = arr => (Array.isArray(arr) ? arr : []).map(x => ({ lat: +x.lat, lng: +x.lon, name: x.name || (x.display_name || '').split(',')[0], full: x.display_name || '', en: '', src: 'OSM' }))
+    .filter(x => x.lat >= 22.13 && x.lat <= 22.58 && x.lng >= 113.81 && x.lng <= 114.46);
+  // 1) 標準 Nominatim countrycodes=hk
+  let res = [];
+  try {
+    const u1 = `https://nominatim.openstreetmap.org/search?format=json&countrycodes=hk&limit=${limit || 8}&accept-language=zh-HK&q=${encodeURIComponent(q)}`;
+    res = parse(await jfetch(u1, { timeout: 10000 }));
+  } catch (_) { /* 逾時或失敗繼續 */ }
+  // 2) 因 OSM 將香港歸入 cn 邊界，若 hk 無結果則限定香港經緯度框 + countrycodes=hk,cn
+  if (!res.length) {
+    try {
+      const vb = bias ? `${bias[1] - .06},${bias[0] + .06},${bias[1] + .06},${bias[0] - .06}` : '113.81,22.57,114.45,22.14';
+      const u2 = `https://nominatim.openstreetmap.org/search?format=json&countrycodes=hk,cn&viewbox=${vb}&bounded=1&limit=${limit || 8}&accept-language=zh-HK&q=${encodeURIComponent(q)}`;
+      res = parse(await jfetch(u2, { timeout: 10000 }));
+    } catch (_) { }
+  }
+  if (!res.length && bias) {
+    try {
+      const u3 = `https://nominatim.openstreetmap.org/search?format=json&countrycodes=hk,cn&viewbox=113.81,22.57,114.45,22.14&bounded=1&limit=${limit || 8}&accept-language=zh-HK&q=${encodeURIComponent(q)}`;
+      res = parse(await jfetch(u3, { timeout: 10000 }));
+    } catch (_) { }
+  }
+  if (res.length) cacheSet(key, res);
+  return res;
+}
+async function smartSearch(q, bias, limit) {
+  const n = limit || 8;
+  // 1) 優先呼叫政府 ALS API；超時／被中止／CORS 失敗時在 catch 無縫 Fallback，絕不拋出 AbortError
+  try {
+    const r = await alsSearch(q, n);
+    if (r.length) return r.slice(0, n);
+  } catch (_) { /* 無縫進入 Fallback */ }
+  // 2) Fallback：並行查詢地政總署 GeoInfo Map（精準屋苑座數）與 OpenStreetMap Nominatim
+  const [ldRes, nomRes] = await Promise.allSettled([landsdSearch(q, n), nominatimSearch(q, bias, n)]);
+  const out = [], seen = new Set();
+  const push = list => (list || []).forEach(x => {
+    const k = `${x.name}|${x.lat.toFixed(4)}|${x.lng.toFixed(4)}`;
+    if (!seen.has(k)) { seen.add(k); out.push(x); }
+  });
+  if (ldRes.status === 'fulfilled') push(ldRes.value);
+  if (nomRes.status === 'fulfilled') push(nomRes.value);
+  return out.slice(0, n);
 }
 function destHtml() {
   const d = ui.dest; if (!d) return '';
   if (d.loading) return '<div class="text-amber-400 mt-2">⏳ 搜尋中…</div>';
   if (d.err) return `<div class="text-red-400 mt-2">❌ ${esc(d.err)}</div>`;
   if (!d.list.length) return '<div class="text-neutral-400 mt-2">搵唔到結果，試試加上屋苑／街道名</div>';
-  return `<div class="grid gap-2 mt-2">${d.list.map((x, i) => `<button class="btn text-left justify-start" style="height:auto;padding:8px 12px;flex-direction:column;align-items:flex-start" data-act="destPick" data-i="${i}"><b>${esc(x.name)}</b><span class="text-xs text-neutral-400 font-normal">${esc(x.full.slice(0, 60))}</span></button>`).join('')}</div>`;
+  return `<div class="grid gap-2 mt-2">${d.list.map((x, i) => `<button class="btn text-left justify-start" style="height:auto;padding:8px 12px;flex-direction:column;align-items:flex-start" data-act="destPick" data-i="${i}"><b>${x.src === 'OSM' ? '🗺️ ' : '🏛️ '}${esc(x.name)}</b><span class="text-xs text-neutral-400 font-normal">${esc((x.full || '').slice(0, 60))}</span>${x.en ? `<span class="text-xs text-neutral-500 font-normal">${esc(x.en.slice(0, 70))}</span>` : ''}<span class="text-[10px] text-neutral-500 font-normal">${x.lat.toFixed(5)}, ${x.lng.toFixed(5)} · ${esc(x.src === 'ALS' ? '政府地址搜尋 ALS' : x.src === '地政總署' ? '政府地政總署地址' : 'OpenStreetMap')}</span></button>`).join('')}</div>`;
 }
 function destSectionHtml() {
   return `<section class="card mb-3"><div class="font-extrabold mb-2">🎯 目的地避斜判斷</div>
-    <div class="flex gap-2"><input id="destQ" class="inp" placeholder="搜尋香港地址／屋苑，例如 長亨邨"><button class="btn btn-primary shrink-0" data-act="destSearch">搜尋</button></div>
+    <div class="flex gap-2"><input id="destQ" class="inp" placeholder="屋苑座數／公屋大廈，例如 盈翠半島 1座"><button class="btn btn-primary shrink-0" data-act="destSearch">搜尋</button></div>
     <div id="destBox">${destHtml()}</div>
-    <div class="text-xs text-neutral-500 mt-2">起點預設用你的 GPS 位置（未定位則用戰區中心）；亦可直接撳下面紅卡「避斜分析」。海拔：Open-Meteo；路線：OSM 步行路由。</div></section>
+    <div class="text-xs text-neutral-500 mt-2">地址：政府 ALS 優先，逾時或無結果自動無縫切換地政總署／OpenStreetMap。起點預設 GPS（未定位則戰區中心）；亦可撳下面紅卡「避斜分析」。海拔：Open-Meteo。</div></section>
     <div id="routeBox">${routeHtml()}</div>`;
 }
 
@@ -1071,7 +1456,7 @@ function samplePts(line, n) {
   return out;
 }
 async function elevations(pts) {
-  const j = await jfetch(`https://api.open-meteo.com/v1/elevation?latitude=${pts.map(p => p[0].toFixed(5)).join(',')}&longitude=${pts.map(p => p[1].toFixed(5)).join(',')}`);
+  const j = await jfetch(`https://api.open-meteo.com/v1/elevation?latitude=${pts.map(p => p[0].toFixed(5)).join(',')}&longitude=${pts.map(p => p[1].toFixed(5)).join(',')}`, { timeout: 10000 });
   if (!Array.isArray(j.elevation) || j.elevation.length !== pts.length) throw new Error('no elevation');
   return j.elevation;
 }
@@ -1080,7 +1465,7 @@ async function analyze(from, to) {
   try {
     let line, dist, fallback = false;
     try {
-      const j = await jfetch(`https://routing.openstreetmap.de/routed-foot/route/v1/foot/${from.lng},${from.lat};${to.lng},${to.lat}?overview=full&geometries=geojson`);
+      const j = await jfetch(`https://routing.openstreetmap.de/routed-foot/route/v1/foot/${from.lng},${from.lat};${to.lng},${to.lat}?overview=full&geometries=geojson`, { timeout: 10000 });
       const r = j.routes[0]; line = r.geometry.coordinates.map(c => [c[1], c[0]]); dist = r.distance;
     } catch (_) { fallback = true; line = [[from.lat, from.lng], [to.lat, to.lng]]; dist = hv(from, to) * 1.25; }
     let el = null; try { el = await elevations(samplePts(line, 24)); } catch (_) { }
@@ -1096,11 +1481,11 @@ async function analyze(from, to) {
     ui.hl = null; ui.noBus = false;
     if (res.steep) highlightBus(from, to);
     drawRoute(); renderRoute(); renderBus();
-  } catch (e) { ui.route = { status: 'err', msg: e.message }; renderRoute(); }
+  } catch (e) { ui.route = { status: 'err', msg: errMsg(e, '路線分析失敗，請重試') }; renderRoute(); }
 }
 function highlightBus(from, to) {
   let best = null;
-  AREAS.forEach(a => { if (!a.c) return; const d = hv(from, { lat: a.c[0], lng: a.c[1] }); if (!best || d < best.d) best = { a, d }; });
+  AREAS.forEach(a => { if (!a.c || !a.groups.length) return; const d = hv(from, { lat: a.c[0], lng: a.c[1] }); if (!best || d < best.d) best = { a, d }; });
   if (!best || best.d > 8000) { ui.noBus = true; return; }
   const a = best.a;
   let toks = [to.name, ...(to.full || '').split(',').slice(0, 2)].flatMap(s => String(s).split(/[\s／/()（）,，]+/)).filter(x => x.length >= 2);
@@ -1112,19 +1497,35 @@ function highlightBus(from, to) {
   groups.forEach(gi => presetDefs(a, gi).forEach(busQuery)); // 自動查詢高亮路線 ETA
 }
 const isHl = (a, gi) => !!(ui.hl && ui.hl.area === a.name && ui.hl.groups.includes(gi));
+function pinHtml() {
+  if (!ui.hl) return '';
+  const a = areaOf(ui.hl.area); if (!a) return '';
+  return ui.hl.groups.map(gi => `<div class="hl mb-2"><div class="font-bold text-sm mb-2">${esc(a.groups[gi].title)}</div>${presetDefs(a, gi).map(busRow).join('')}</div>`).join('');
+}
 function drawRoute() {
   const m = ui.map, r = ui.route; if (!m) return;
   if (ui.routeLayer) { m.removeLayer(ui.routeLayer); ui.routeLayer = null; }
   if (!r || r.status !== 'done') return;
-  const col = !r.hasEl ? '#60a5fa' : r.steep ? '#ef4444' : '#22c55e';
-  const g = L.layerGroup([
-    L.polyline(r.line, { color: '#000', weight: 11, opacity: .5 }),
-    L.polyline(r.line, { color: col, weight: 7, opacity: .95, dashArray: r.fallback ? '4 10' : null }),
-    L.circleMarker([r.from.lat, r.from.lng], { radius: 8, color: '#fff', weight: 3, fillColor: '#22c55e', fillOpacity: 1 }),
-    L.circleMarker([r.to.lat, r.to.lng], { radius: 8, color: '#fff', weight: 3, fillColor: '#ef4444', fillOpacity: 1 })
+  const col = !r.hasEl ? '#60a5fa' : r.steep ? '#ef4444' : '#22c55e', o = { pane: 'routePane', interactive: false };
+  ui.routeLayer = L.layerGroup([
+    L.polyline(r.line, { ...o, color: '#000', weight: 11, opacity: .5 }),
+    L.polyline(r.line, { ...o, color: col, weight: 7, opacity: .95, dashArray: r.fallback ? '4 10' : null }),
+    L.circleMarker([r.from.lat, r.from.lng], { ...o, radius: 8, color: '#fff', weight: 3, fillColor: '#22c55e', fillOpacity: 1 }),
+    L.circleMarker([r.to.lat, r.to.lng], { ...o, radius: 8, color: '#fff', weight: 3, fillColor: '#ef4444', fillOpacity: 1 })
   ]).addTo(m);
-  ui.routeLayer = g;
-  m.fitBounds(L.latLngBounds(r.line), { padding: [40, 40], maxZoom: 18 });
+  m.fitBounds(L.latLngBounds(r.line), { padding: [60, 60], maxZoom: 18 });
+}
+function coverShare(r) {
+  if (!ui.items || !ui.items.size) return null;
+  if (r._n === ui.items.size) return r._cov;
+  const vs = []; ui.items.forEach(it => { if (it.k === 'cover' || it.k === 'cool') it.g.forEach(p => vs.push(p)); });
+  r._n = ui.items.size;
+  if (!vs.length) return r._cov = 0;
+  let hit = 0;
+  for (const p of r.line) {
+    for (const v of vs) { if (Math.abs(v[0] - p[0]) < .00025 && Math.abs(v[1] - p[1]) < .00025) { hit++; break; } }
+  }
+  return r._cov = Math.round(hit / r.line.length * 100);
 }
 function routeHtml() {
   const r = ui.route;
@@ -1133,13 +1534,15 @@ function routeHtml() {
   if (r.status === 'err') return `<section class="card mb-3 text-red-400">❌ ${esc(r.msg || '分析失敗')}</section>`;
   const mins = Math.max(1, Math.round(r.dist / 75)), d = Math.round(r.dist);
   const gm = `https://www.google.com/maps/dir/?api=1&origin=${r.from.lat},${r.from.lng}&destination=${r.to.lat},${r.to.lng}&travelmode=walking&dir_action=navigate`;
+  const cs = coverShare(r);
+  const csTxt = cs == null ? '<div class="text-xs text-neutral-500 mt-1">開啟 🌂／❄️ 圖層可顯示沿途有蓋／冷氣通道比例</div>' : `<div class="text-sm text-green-300 mt-1">🌂❄️ 沿途約 ${cs}% 路段靠近有蓋天橋／冷氣通道</div>`;
   let head;
-  if (!r.hasEl) head = `<div class="font-extrabold text-blue-400">ℹ️ 未能取得海拔資料</div><div class="text-sm text-neutral-300">步行約 ${d} 米（${mins} 分鐘），無法判斷斜度，請自行留意。</div>`;
-  else if (r.steep) head = `<div class="font-extrabold text-red-400 text-lg">⛰️ 斜路警告</div><div class="big text-2xl">預計爬升 ${Math.round(r.rise)} 米（建議搭車駁腳）</div>
+  if (!r.hasEl) head = `<div class="font-extrabold text-blue-400">ℹ️ 未能取得海拔資料</div><div class="text-sm text-neutral-300">步行約 ${d} 米（${mins} 分鐘），無法判斷斜度，請自行留意。</div>${csTxt}`;
+  else if (r.steep) head = `<div class="font-extrabold text-red-400 text-lg">⛰️ 斜路警告</div><div class="big text-2xl">預計上斜爬升 ${Math.round(r.rise)} 米（建議搭車駁腳）</div>
     <div class="text-sm text-neutral-300 mt-1">步行 ${d} 米（約 ${mins} 分鐘）· 平均坡度 ${r.slope.toFixed(1)}% · 沿途累計上升約 ${Math.round(r.ascent)} 米</div>
-    ${ui.hl ? `<div class="mt-2 rounded-xl p-2 text-sm font-bold" style="background:#451a03;color:#fbbf24">🚌 已高亮並刷新「${esc(ui.hl.area)}」對應巴士／小巴實時到站</div><button class="btn btn-warn w-full mt-2" data-act="mapBus">🚌 跳到巴士／小巴 ETA</button>` : (ui.noBus ? '<div class="mt-2 text-sm text-neutral-400">起點 8 公里內沒有內置駁腳路線，可用「新增站點」自行收藏。</div>' : '')}`;
+    ${ui.hl ? `<div class="mt-2 mb-2 rounded-xl p-2 text-sm font-bold" style="background:#451a03;color:#fbbf24">🚌 救命巴士／小巴（${esc(ui.hl.area)}）— 已置頂並自動刷新實時到站</div><div id="pinBus">${pinHtml()}</div>` : (ui.noBus ? '<div class="mt-2 text-sm text-neutral-400">起點 8 公里內沒有內置駁腳路線，可用「新增站點」自行收藏。</div>' : '')}`;
   else head = `<div class="font-extrabold text-green-400 text-lg">🟢 平路／輕鬆步行</div><div class="big text-2xl">${d} 米 · 約 ${mins} 分鐘</div>
-    <div class="text-sm text-neutral-300 mt-1">海拔${r.rise >= 0 ? '升幅' : '落差'} ${Math.abs(Math.round(r.rise))} 米 · 平均坡度 ${r.slope.toFixed(1)}%</div>`;
+    <div class="text-sm text-neutral-300 mt-1">海拔${r.rise >= 0 ? '升幅' : '落差'} ${Math.abs(Math.round(r.rise))} 米 · 平均坡度 ${r.slope.toFixed(1)}%</div>${csTxt}`;
   return `<section class="card mb-3" style="border:2px solid ${!r.hasEl ? '#3b82f6' : r.steep ? '#ef4444' : '#22c55e'}">
     <div class="text-xs text-neutral-400 mb-1">${esc(r.from.name || '起點')} → ${esc(r.to.name || '目的地')}${r.fallback ? '（路由服務暫不可用，顯示直線估算）' : ''}</div>
     ${head}
@@ -1159,7 +1562,7 @@ function updateMapInfo() {
   if (r.status === 'loading') el.innerHTML = box('rgba(0,0,0,.85)', '⏳ 分析路線…');
   else if (r.status === 'err') el.innerHTML = box('#7f1d1d', '❌ ' + esc(r.msg || '失敗'));
   else if (!r.hasEl) el.innerHTML = box('#1e3a8a', `步行約 ${Math.round(r.dist)} 米（無海拔資料）`);
-  else if (r.steep) el.innerHTML = box('#991b1b', `⛰️ 預計爬升 ${Math.round(r.rise)} 米，建議搭車駁腳 <button class="underline" data-act="mapBus">🚌 睇ETA</button>`);
+  else if (r.steep) el.innerHTML = box('#991b1b', `⛰️ 預計上斜爬升 ${Math.round(r.rise)} 米，建議搭車 <button class="underline" data-act="mapBus">🚌 睇ETA</button>`);
   else el.innerHTML = box('#166534', `🟢 平路 · 步行 ${Math.round(r.dist)} 米 · 約 ${Math.max(1, Math.round(r.dist / 75))} 分鐘`);
 }
 function posOrCenter() {
