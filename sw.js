@@ -1,4 +1,4 @@
-const CACHE = 'hkwc-v3';
+const CACHE = 'hkwc-v4';
 const SHELL = ['./', './index.html', './app.js', './manifest.json', './icons/icon-192.png', './icons/icon-512.png'];
 
 self.addEventListener('install', e => {
@@ -17,8 +17,8 @@ self.addEventListener('fetch', e => {
   const req = e.request;
   if (req.method !== 'GET') return;
   const u = new URL(req.url);
-  // 只快取本站及 Tailwind CDN；政府 ETA API 必須即時，不經快取
-  if (u.origin !== self.location.origin && u.hostname !== 'cdn.tailwindcss.com') return;
+  // 只快取本站、Tailwind 及 Leaflet CDN（地圖圖磚／API 不經快取）；政府 ETA API 必須即時，不經快取
+  if (u.origin !== self.location.origin && u.hostname !== 'cdn.tailwindcss.com' && u.hostname !== 'unpkg.com') return;
   e.respondWith(
     caches.match(req, { ignoreSearch: true }).then(cached => {
       const net = fetch(req).then(res => {

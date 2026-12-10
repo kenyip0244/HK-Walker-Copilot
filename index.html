@@ -13,6 +13,7 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="HK Walker">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
 <script src="https://cdn.tailwindcss.com"></script>
 <style>
   html,body{background:#0a0a0a;color:#f5f5f5;-webkit-tap-highlight-color:transparent;overscroll-behavior:none}
@@ -42,6 +43,10 @@
   header{padding-top:env(safe-area-inset-top)}
   main{padding-bottom:calc(88px + env(safe-area-inset-bottom))}
   select.inp{appearance:none}
+  .leaflet-container img.leaflet-tile,.leaflet-pane img{max-width:none!important;max-height:none!important}
+  .leaflet-container{background:#111;font-family:inherit}
+  .hl{border:2px solid #f59e0b;border-radius:16px;padding:6px;background:rgba(245,158,11,.08);animation:hlpulse 1.4s infinite}
+  @keyframes hlpulse{0%,100%{box-shadow:0 0 0 0 rgba(245,158,11,.6)}50%{box-shadow:0 0 0 8px rgba(245,158,11,0)}}
 </style>
 </head>
 <body>
@@ -56,6 +61,7 @@
 <div id="toast" class="fixed top-16 inset-x-0 z-50 px-3 pointer-events-none flex flex-col gap-2 items-center"></div>
 <div id="modal"></div>
 <input type="file" id="importFile" accept="application/json,.json" class="hidden">
-<script src="app.js?v=3"></script>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="app.js?v=4"></script>
 </body>
 </html>
