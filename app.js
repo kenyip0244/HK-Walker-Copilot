@@ -20,7 +20,7 @@ const defaults = () => ({
   districts: [...DEFAULT_DISTRICTS],
   platforms: ['foodpanda', 'KeeTa'],
   bus: { favs: [], cache: {}, cacheV: 4 },
-  pick: { platform: 'foodpanda', district: DEFAULT_DISTRICTS[0], baseMap: 'carto', layers: { cool: false, cover: true, lift: false, steps: false } },
+  pick: { platform: 'foodpanda', district: DEFAULT_DISTRICTS[0], baseMap: 'dark', layers: { cool: false, cover: true, lift: false, steps: false } },
   session: null, // {start, platform, district, income, orders, fare}
   history: [],
   cod: { total: 0, platform: 'foodpanda', limits: { foodpanda: 600, KeeTa: 600 }, log: [] },
@@ -54,7 +54,7 @@ function sanitize(s) {
   if (!s.bus.cache) s.bus.cache = {};
   if (s.bus.cacheV !== 4) { s.bus.cache = {}; s.bus.cacheV = 4; } // 34區預設庫更新：清除舊配對快取
   if (!s.pick.layers || typeof s.pick.layers !== 'object') s.pick.layers = { cool: false, cover: true, lift: false, steps: false };
-  if (s.pick.baseMap !== 'osm') s.pick.baseMap = 'carto';
+  if (!['dark', 'liberty', 'sat'].includes(s.pick.baseMap)) s.pick.baseMap = 'dark';
   if (!s.weeklyGrab || typeof s.weeklyGrab !== 'object') s.weeklyGrab = { enabled: true, day: 3, time: '21:00', remindMin: 5, fired: {} };
   if (typeof s.weeklyGrab.day !== 'number') s.weeklyGrab.day = 3;
   if (!s.weeklyGrab.time) s.weeklyGrab.time = '21:00';
@@ -941,17 +941,26 @@ const A = {
   delHistory: el => { if (confirm('刪除此記錄？')) { S.history = S.history.filter(r => r.id !== el.dataset.id); save(); render(); } },
   /* MAP actions */
   mapFull: () => setFs(!ui.fs),
-  mapLocate: () => { if (ui.pos && ui.map) ui.map.setView([ui.pos.lat, ui.pos.lng], 17); else { startGps(true); toast('定位中…請允許定位權限'); } },
-  mapArea: () => { const a = areaOf(curArea()); if (a && a.c && ui.map) ui.map.setView(a.c, 15); },
+  mapLocate: () => { if (ui.pos && ui.map) ui.map.flyTo({ center: [ui.pos.lng, ui.pos.lat], zoom: 17, duration: 600 }); else { startGps(true); toast('定位中…請允許定位權限'); } },
+  mapArea: () => { const a = areaOf(curArea()); if (a && a.c && ui.map) ui.map.flyTo({ center: [a.c[1], a.c[0]], zoom: 15.5, pitch: ui.is2d ? 0 : 55, duration: 700 }); },
+  mapPitch: () => {
+    if (!ui.map) return;
+    ui.is2d = ui.map.getPitch() > 10;
+    ui.map.easeTo({ pitch: ui.is2d ? 0 : 55, bearing: ui.is2d ? 0 : ui.map.getBearing(), duration: 500 });
+    syncPitchBtn();
+    setMapMsg(ui.is2d ? '📐 已切換至 2D 俯視視角' : '🏔️ 已切換至 3D 立體視角（傾角 55°）');
+  },
   mapBase: () => {
-    S.pick.baseMap = S.pick.baseMap === 'osm' ? 'carto' : 'osm';
+    const idx = BASE_MAPS.findIndex(b => b.id === S.pick.baseMap);
+    const next = BASE_MAPS[(idx + 1) % BASE_MAPS.length];
+    S.pick.baseMap = next.id;
     save(); applyBaseMap();
-    const label = S.pick.baseMap === 'osm' ? 'OSM 標準暗黑（免 Key）' : 'CartoDB Dark（免 Key）';
-    setMapMsg('🗺️ 底圖：' + label); toast('🗺️ 已切換底圖：' + label);
+    const cur = baseInfo();
+    setMapMsg('🗺️ 底圖：' + cur.name); toast('🗺️ 已切換底圖：' + cur.name);
   },
   mapLayer: el => {
     const k = el.dataset.k; S.pick.layers[k] = !S.pick.layers[k]; save();
-    if (ui.map && ui.lg) { if (S.pick.layers[k]) ui.lg[k].addTo(ui.map); else ui.map.removeLayer(ui.lg[k]); }
+    syncLayerVis();
     syncLayerBtns();
     if (S.pick.layers[k]) loadLayers();
   },
@@ -982,7 +991,7 @@ const A = {
   routeFromGps: () => { if (ui.route && ui.route.to && ui.pos) analyze(ui.pos, ui.route.to); },
   routeClear: () => {
     ui.route = null; ui.hl = null; ui.noBus = false;
-    if (ui.routeLayer && ui.map) ui.map.removeLayer(ui.routeLayer); ui.routeLayer = null;
+    clearRouteVisuals();
     renderRoute(); renderBus();
   },
   /* BUS & PLATFORM actions */
@@ -1119,7 +1128,7 @@ $('#importFile').addEventListener('change', e => {
   rd.readAsText(f);
 });
 
-/* ================= 微導航地圖 (Leaflet + 4 步兵圖層 + ALS/Nominatim + Open-Meteo) ================= */
+/* ================= 3D 微導航地圖 (MapLibre GL JS 4.7.1 + 3D 地形/建築 + 4 步兵圖層 + ALS/Nominatim + Open-Meteo) ================= */
 const MAPK = 'hkwc.cache'; // 地圖快取獨立存放（不計入 JSON 備份）
 function cacheAll() { try { return JSON.parse(localStorage.getItem(MAPK)) || {}; } catch (_) { return {}; } }
 function cacheGet(k, ttl) { const o = cacheAll()[k]; return o && Date.now() - o.t < ttl ? o.v : null; }
@@ -1135,6 +1144,30 @@ function cacheSet(k, v) {
 const DAY = 86400000, MAP_H = '300px';
 const hv = (a, b) => { const R = 6371000, r = Math.PI / 180, dl = (b.lat - a.lat) * r, dn = (b.lng - a.lng) * r; const x = Math.sin(dl / 2) ** 2 + Math.cos(a.lat * r) * Math.cos(b.lat * r) * Math.sin(dn / 2) ** 2; return 2 * R * Math.asin(Math.sqrt(x)); };
 const sleep = ms => new Promise(r => setTimeout(r, ms));
+const emptyFc = () => ({ type: 'FeatureCollection', features: [] });
+
+/* ---- 三款免 API Key 無浮水印 3D 底圖 ---- */
+const BASE_MAPS = [
+  { id: 'dark', short: '3D 暗黑', name: 'OpenFreeMap 3D 暗黑版' },
+  { id: 'liberty', short: '3D 明亮', name: 'OpenFreeMap 3D 明亮版' },
+  { id: 'sat', short: '3D 衛星＋路名', name: 'Esri 高清 3D 衛星實境＋政府繁中路名' }
+];
+const baseInfo = () => BASE_MAPS.find(b => b.id === S.pick.baseMap) || BASE_MAPS[0];
+function styleOf(id) {
+  if (id === 'liberty') return 'https://tiles.openfreemap.org/styles/liberty';
+  if (id === 'sat') return {
+    version: 8,
+    sources: {
+      esriSat: { type: 'raster', tiles: ['https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'], tileSize: 256, maxzoom: 19, attribution: '© Esri' },
+      hkLabel: { type: 'raster', tiles: ['https://mapapi.hkmapservice.gov.hk/gs/api/v1.0.0/xyz/label/hk/tc/WGS84/{z}/{x}/{y}.png'], tileSize: 256, maxzoom: 19, attribution: '© 香港地政總署' }
+    },
+    layers: [
+      { id: 'esri-sat', type: 'raster', source: 'esriSat' },
+      { id: 'hk-label', type: 'raster', source: 'hkLabel' }
+    ]
+  };
+  return 'https://tiles.openfreemap.org/styles/dark';
+}
 
 /* ---- 4 種步兵實用圖層 ---- */
 const LAYERS = {
@@ -1148,11 +1181,11 @@ const anyLayer = () => Object.keys(LAYERS).some(k => S.pick.layers[k]);
 function buildHost() {
   const el = document.createElement('div');
   el.id = 'mapHost'; el.className = 'relative rounded-2xl overflow-hidden border border-neutral-700 mb-3'; el.style.height = MAP_H;
-  const side = (act, id, txt, t) => `<button id="${id}" class="btn px-0" style="width:48px;background:rgba(23,23,23,.92)" data-act="${act}" title="${t}" aria-label="${t}">${txt}</button>`;
+  const side = (act, id, txt, t) => `<button id="${id}" class="btn px-0 text-sm" style="width:48px;background:rgba(23,23,23,.92)" data-act="${act}" title="${t}" aria-label="${t}">${txt}</button>`;
   const lay = Object.entries(LAYERS).map(([k, v]) => `<button id="btnL_${k}" class="btn px-0 flex-1" style="flex-direction:column;gap:0;line-height:1.1;font-size:12px;background:rgba(23,23,23,.92)" data-act="mapLayer" data-k="${k}" title="${v.desc}"><span style="font-size:16px">${v.icon}</span>${v.label}</button>`).join('');
-  el.innerHTML = `<div id="map" style="position:absolute;inset:0;z-index:0;background:#111"></div>
+  el.innerHTML = `<div id="map" style="position:absolute;inset:0;z-index:0;background:#0b132b"></div>
     <div class="absolute flex gap-1" style="z-index:10;left:8px;right:64px;top:calc(8px + env(safe-area-inset-top))">${lay}</div>
-    <div class="absolute flex flex-col gap-2" style="z-index:10;right:8px;top:calc(8px + env(safe-area-inset-top))">${side('mapFull', 'btnFull', '⛶', '展開／收合全螢幕')}${side('mapLocate', 'btnLocate', '📍', '置中目前位置')}${side('mapArea', 'btnArea', '🎯', '切換至戰區中心')}${side('mapBase', 'btnBase', '🗺️', '切換 Carto / OSM 暗黑底圖')}</div>
+    <div class="absolute flex flex-col gap-1.5" style="z-index:10;right:8px;top:calc(8px + env(safe-area-inset-top))">${side('mapFull', 'btnFull', '⛶', '展開／收合全螢幕')}${side('mapPitch', 'btnPitch', '3D', '切換 2D / 3D 視角')}${side('mapLocate', 'btnLocate', '📍', '置中目前位置')}${side('mapArea', 'btnArea', '🎯', '切換至戰區中心')}${side('mapBase', 'btnBase', '🗺️', '循環切換 3D 底圖')}</div>
     <div id="mapMsg" class="absolute text-xs font-bold rounded-lg px-2 py-1 bg-black/80 text-green-300" style="z-index:10;left:8px;top:calc(64px + env(safe-area-inset-top));display:none"></div>
     <div id="mapInfo" class="absolute" style="z-index:10;left:8px;right:64px;bottom:34px"></div>
     <div id="mapLegend" class="absolute flex flex-wrap gap-x-2 text-[11px] font-bold rounded-lg px-2 py-0.5 bg-black/75" style="z-index:10;left:8px;right:64px;bottom:6px"></div>`;
@@ -1163,6 +1196,14 @@ function setMapMsg(t) {
   m.textContent = t; m.style.display = t ? 'block' : 'none';
   clearTimeout(ui.msgT); if (t) ui.msgT = setTimeout(() => { m.style.display = 'none'; }, 6000);
 }
+function syncPitchBtn() {
+  const b = $('#btnPitch'); if (!b || !ui.map) return;
+  const is3d = ui.map.getPitch() > 10;
+  b.textContent = is3d ? '3D' : '2D';
+  b.style.background = is3d ? '#22c55e' : 'rgba(23,23,23,.92)';
+  b.style.color = is3d ? '#04210f' : '#f5f5f5';
+  b.style.borderColor = is3d ? '#22c55e' : '#404040';
+}
 function syncLayerBtns() {
   Object.entries(LAYERS).forEach(([k, v]) => {
     const on = S.pick.layers[k], b = $('#btnL_' + k);
@@ -1171,15 +1212,126 @@ function syncLayerBtns() {
   const sw = { cool: '<i style="display:inline-block;width:14px;height:4px;background:#7dd3fc;vertical-align:middle"></i>', cover: '<i style="display:inline-block;width:14px;height:4px;background:#39ff14;vertical-align:middle"></i>',
     lift: '<i style="display:inline-block;width:10px;height:10px;border-radius:50%;background:#facc15;vertical-align:middle"></i>', steps: '<i style="display:inline-block;width:14px;border-top:3px dashed #ef4444;vertical-align:middle"></i>' };
   const lg = $('#mapLegend');
-  if (lg) lg.innerHTML = Object.entries(LAYERS).map(([k, v]) => `<span style="color:${S.pick.layers[k] ? '#fff' : '#737373'}">${sw[k]} ${v.label}</span>`).join('') + `<span class="text-neutral-400">· ${S.pick.baseMap === 'osm' ? 'OSM暗黑' : 'Carto暗黑'}</span>`;
+  if (lg) lg.innerHTML = Object.entries(LAYERS).map(([k, v]) => `<span style="color:${S.pick.layers[k] ? '#fff' : '#737373'}">${sw[k]} ${v.label}</span>`).join('') + `<span class="text-neutral-300">· ${esc(baseInfo().short)}</span>`;
+}
+function syncLayerVis() {
+  const m = ui.map; if (!m || !ui.styleReady) return;
+  ['cool', 'cover', 'steps'].forEach(k => {
+    const lid = 'hkwc-l-' + k;
+    if (m.getLayer(lid)) m.setLayoutProperty(lid, 'visibility', S.pick.layers[k] ? 'visible' : 'none');
+  });
+  syncLiftMarkers();
+}
+function syncWalkerGeoJson() {
+  const m = ui.map; if (!m || !ui.styleReady) return;
+  const fc = { cool: [], cover: [], steps: [] };
+  if (ui.items) ui.items.forEach(it => {
+    if (fc[it.k]) fc[it.k].push({ type: 'Feature', geometry: { type: 'LineString', coordinates: it.g.map(p => [p[1], p[0]]) }, properties: {} });
+  });
+  ['cool', 'cover', 'steps'].forEach(k => {
+    const src = m.getSource('hkwc-s-' + k);
+    if (src) src.setData({ type: 'FeatureCollection', features: fc[k] });
+  });
+  syncLiftMarkers();
+}
+function syncLiftMarkers() {
+  const m = ui.map; if (!m) return;
+  if (!ui.liftMarks) ui.liftMarks = new Map();
+  const show = !!S.pick.layers.lift;
+  if (!show) {
+    ui.liftMarks.forEach(mk => mk.remove()); ui.liftMarks.clear(); return;
+  }
+  if (!ui.items) return;
+  const b = m.getBounds();
+  ui.items.forEach(it => {
+    if (it.k !== 'lift') return;
+    const [lat, lng] = it.g[0];
+    const inView = b.contains([lng, lat]);
+    const has = ui.liftMarks.has(it.id);
+    if (inView && !has && ui.liftMarks.size < 80) {
+      const el = document.createElement('div');
+      el.style.cssText = 'width:26px;height:26px;border-radius:50%;background:#facc15;color:#111;font-weight:900;font-size:13px;display:flex;align-items:center;justify-content:center;border:2px solid #000;box-shadow:0 2px 6px rgba(0,0,0,.6);pointer-events:none';
+      el.textContent = it.t === 's' ? '梯' : '𨋢';
+      ui.liftMarks.set(it.id, new maplibregl.Marker({ element: el }).setLngLat([lng, lat]).addTo(m));
+    } else if (!inView && has) {
+      ui.liftMarks.get(it.id).remove(); ui.liftMarks.delete(it.id);
+    }
+  });
+}
+function setup3DAndLayers() {
+  const m = ui.map; if (!m) return;
+  ui.styleReady = true;
+  // 1) AWS Terrarium 3D 地形（DEM）
+  try {
+    if (!m.getSource('terrainSource')) {
+      m.addSource('terrainSource', {
+        type: 'raster-dem',
+        tiles: ['https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png'],
+        encoding: 'terrarium',
+        tileSize: 256,
+        maxzoom: 15
+      });
+    }
+    m.setTerrain({ source: 'terrainSource', exaggeration: 1.5 });
+  } catch (_) { }
+  // 2) 天空大氣漸層
+  try {
+    const isLight = S.pick.baseMap === 'liberty';
+    m.setSky({
+      'sky-color': isLight ? '#60a5fa' : '#0b132b',
+      'sky-horizon-blend': 0.5,
+      'horizon-color': isLight ? '#dbeafe' : '#1e293b',
+      'horizon-fog-blend': 0.5,
+      'fog-color': isLight ? '#cbd5e1' : '#0f172a',
+      'fog-ground-blend': 0.5
+    });
+  } catch (_) { }
+  // 3) 3D 立體建築物（fill-extrusion）
+  try {
+    if (m.getSource('openmaptiles') && !m.getLayer('building-3d') && !m.getLayer('hkwc-3d-buildings')) {
+      const firstSym = (m.getStyle().layers || []).find(l => l.type === 'symbol' && l.layout && l.layout['text-field']);
+      m.addLayer({
+        id: 'hkwc-3d-buildings',
+        source: 'openmaptiles',
+        'source-layer': 'building',
+        type: 'fill-extrusion',
+        minzoom: 14,
+        filter: ['!=', ['get', 'hide_3d'], true],
+        paint: {
+          'fill-extrusion-color': ['interpolate', ['linear'], ['coalesce', ['get', 'render_height'], 12], 0, '#1e293b', 40, '#273549', 120, '#334155'],
+          'fill-extrusion-height': ['coalesce', ['get', 'render_height'], 12],
+          'fill-extrusion-base': ['coalesce', ['get', 'render_min_height'], 0],
+          'fill-extrusion-opacity': 0.72
+        }
+      }, firstSym ? firstSym.id : undefined);
+    }
+  } catch (_) { }
+  // 4) 步兵 3D 貼地線圖層（冷氣／有蓋／斜路）
+  const lineSpecs = [
+    ['cool', '#7dd3fc', 6, 0.85, null],
+    ['cover', '#39ff14', 6, 0.75, null],
+    ['steps', '#ef4444', 5, 0.9, [2, 2]]
+  ];
+  lineSpecs.forEach(([k, col, w, op, dash]) => {
+    if (!m.getSource('hkwc-s-' + k)) m.addSource('hkwc-s-' + k, { type: 'geojson', data: emptyFc() });
+    if (!m.getLayer('hkwc-l-' + k)) {
+      const paint = { 'line-color': col, 'line-width': w, 'line-opacity': op };
+      if (dash) paint['line-dasharray'] = dash;
+      m.addLayer({ id: 'hkwc-l-' + k, type: 'line', source: 'hkwc-s-' + k, layout: { 'line-cap': 'round', 'line-join': 'round', visibility: S.pick.layers[k] ? 'visible' : 'none' }, paint });
+    }
+  });
+  // 5) 目的地避斜路線圖層（緊貼 3D 地形）
+  if (!m.getSource('hkwc-route-src')) m.addSource('hkwc-route-src', { type: 'geojson', data: emptyFc() });
+  if (!m.getLayer('hkwc-route-casing')) m.addLayer({ id: 'hkwc-route-casing', type: 'line', source: 'hkwc-route-src', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#000000', 'line-width': 11, 'line-opacity': 0.55 } });
+  if (!m.getLayer('hkwc-route-line')) m.addLayer({ id: 'hkwc-route-line', type: 'line', source: 'hkwc-route-src', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': ['coalesce', ['get', 'color'], '#22c55e'], 'line-width': 7, 'line-opacity': 0.95 } });
+  syncWalkerGeoJson();
+  if (ui.route && ui.route.status === 'done') drawRoute(false);
+  syncPitchBtn(); syncLayerBtns();
 }
 function applyBaseMap() {
-  if (!ui.map || !ui.baseLayers) return;
-  const k = S.pick.baseMap === 'osm' ? 'osm' : 'carto';
-  Object.entries(ui.baseLayers).forEach(([id, lyr]) => {
-    if (id === k) { if (!ui.map.hasLayer(lyr)) lyr.addTo(ui.map); }
-    else { if (ui.map.hasLayer(lyr)) ui.map.removeLayer(lyr); }
-  });
+  if (!ui.map) return;
+  ui.styleReady = false;
+  ui.map.setStyle(styleOf(S.pick.baseMap));
   syncLayerBtns();
 }
 function mountMap() {
@@ -1191,40 +1343,44 @@ function mountMap() {
   if (!ui.mapHost) ui.mapHost = buildHost();
   slot.appendChild(ui.mapHost);
   if (!ui.map) initMap(); else {
-    ui.map.invalidateSize();
+    ui.map.resize();
     const cur = curArea();
-    if (ui.mapArea !== cur) { ui.mapArea = cur; const a = areaOf(cur); if (a && a.c) ui.map.setView(a.c, 15); }
+    if (ui.mapArea !== cur) { ui.mapArea = cur; const a = areaOf(cur); if (a && a.c) ui.map.flyTo({ center: [a.c[1], a.c[0]], zoom: 15.5, duration: 700 }); }
   }
   if (ui.gpsResume) { ui.gpsResume = false; startGps(false); }
-  syncLayerBtns(); updateMapInfo();
+  syncPitchBtn(); syncLayerBtns(); updateMapInfo();
 }
 function initMap() {
-  if (typeof L === 'undefined') { $('#map').innerHTML = '<div class="p-4 text-neutral-400 text-sm">地圖元件未載入（首次使用需連線下載 Leaflet）。</div>'; return; }
+  if (typeof maplibregl === 'undefined') { $('#map').innerHTML = '<div class="p-4 text-neutral-400 text-sm">3D 地圖元件未載入（首次使用需連線下載 MapLibre GL JS）。</div>'; return; }
   const cur = curArea(), a = areaOf(cur); ui.mapArea = cur;
-  const m = ui.map = L.map('map', { zoomControl: false, attributionControl: true }).setView(a && a.c ? a.c : [22.3193, 114.1694], 15);
-  // 免 API Key 標準圖磚：移除 {r} 並設 detectRetina: false；另備 OSM 標準圖磚＋CSS 暗黑濾鏡
-  ui.baseLayers = {
-    carto: L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png', { subdomains: 'abcd', maxZoom: 19, detectRetina: false, attribution: '© OpenStreetMap © CARTO' }),
-    osm: L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, detectRetina: false, className: 'osm-dark-tiles', attribution: '© OpenStreetMap' })
-  };
-  applyBaseMap();
-  m.attributionControl.setPrefix(false);
-  m.createPane('routePane').style.zIndex = 450;
-  ui.lg = {}; ui.items = new Map();
-  Object.keys(LAYERS).forEach(k => { ui.lg[k] = L.layerGroup(); if (S.pick.layers[k]) ui.lg[k].addTo(m); });
-  let tm; m.on('moveend', () => { clearTimeout(tm); if (anyLayer()) tm = setTimeout(loadLayers, 800); });
-  if (anyLayer()) setTimeout(loadLayers, 300);
-  if (ui.route && ui.route.status === 'done') drawRoute();
+  const center = a && a.c ? [a.c[1], a.c[0]] : [114.1694, 22.3193];
+  ui.items = ui.items || new Map();
+  ui.styleReady = false;
+  const m = ui.map = new maplibregl.Map({
+    container: 'map',
+    style: styleOf(S.pick.baseMap),
+    center,
+    zoom: 15.5,
+    pitch: 55,
+    bearing: 0,
+    maxPitch: 75,
+    antialias: true,
+    attributionControl: { compact: true }
+  });
+  m.on('style.load', setup3DAndLayers);
+  m.on('pitchend', syncPitchBtn);
+  let tm; m.on('moveend', () => { syncLiftMarkers(); clearTimeout(tm); if (anyLayer()) tm = setTimeout(loadLayers, 800); });
+  if (anyLayer()) setTimeout(loadLayers, 500);
 }
 function setFs(v) {
   const h = ui.mapHost; if (!h) return; ui.fs = v;
   if (v) { Object.assign(h.style, { position: 'fixed', inset: '0', height: '100%', zIndex: 45, borderRadius: '0' }); h.classList.remove('mb-3'); document.body.style.overflow = 'hidden'; }
   else { Object.assign(h.style, { position: 'relative', inset: 'auto', height: MAP_H, zIndex: 'auto', borderRadius: '' }); h.classList.add('mb-3'); document.body.style.overflow = ''; }
   const b = $('#btnFull'); if (b) b.textContent = v ? '✕' : '⛶';
-  setTimeout(() => ui.map && ui.map.invalidateSize(), 60);
+  setTimeout(() => { if (ui.map) ui.map.resize(); }, 60);
 }
 
-/* ---- GPS ---- */
+/* ---- GPS（MapLibre 3D 定位藍點）---- */
 function startGps(center) {
   if (!navigator.geolocation) return toast('此裝置不支援定位');
   if (center) ui.centerOnFix = true;
@@ -1232,12 +1388,13 @@ function startGps(center) {
   ui.watch = navigator.geolocation.watchPosition(p => {
     ui.pos = { lat: p.coords.latitude, lng: p.coords.longitude, acc: p.coords.accuracy, name: '我的位置' };
     if (!ui.map) return;
-    const ll = [ui.pos.lat, ui.pos.lng];
+    const ll = [ui.pos.lng, ui.pos.lat];
     if (!ui.me) {
-      ui.meAcc = L.circle(ll, { radius: ui.pos.acc, color: '#3b82f6', weight: 1, fillOpacity: .12, interactive: false }).addTo(ui.map);
-      ui.me = L.circleMarker(ll, { radius: 8, color: '#fff', weight: 3, fillColor: '#3b82f6', fillOpacity: 1, interactive: false }).addTo(ui.map);
-    } else { ui.me.setLatLng(ll); ui.meAcc.setLatLng(ll).setRadius(ui.pos.acc); }
-    if (ui.centerOnFix) { ui.centerOnFix = false; ui.map.setView(ll, 17); }
+      const dot = document.createElement('div');
+      dot.style.cssText = 'width:18px;height:18px;border-radius:50%;background:#3b82f6;border:3px solid #fff;box-shadow:0 0 0 8px rgba(59,130,246,.32);pointer-events:none';
+      ui.me = new maplibregl.Marker({ element: dot }).setLngLat(ll).addTo(ui.map);
+    } else { ui.me.setLngLat(ll); }
+    if (ui.centerOnFix) { ui.centerOnFix = false; ui.map.flyTo({ center: ll, zoom: 17, duration: 600 }); }
     if (ui.route && ui.route.status === 'done' && !ui.routeGpsShown) { ui.routeGpsShown = true; renderRoute(); }
   }, err => { ui.watch = null; toast('未能取得定位：' + (err.code === 1 ? '請允許定位權限' : err.message)); }, { enableHighAccuracy: true, maximumAge: 5000, timeout: 20000 });
 }
@@ -1303,19 +1460,12 @@ async function fetchLayerData(s, w, n, e) {
   } catch (_) { /* CORS／逾時 → 無縫切換 Overpass */ }
   return { data: await overpassFetch(s, w, n, e), src: 'OSM Overpass' };
 }
-const liftIcon = t => L.divIcon({ className: '', iconSize: [26, 26], html: `<div style="width:26px;height:26px;border-radius:50%;background:#facc15;color:#111;font-weight:900;font-size:13px;display:flex;align-items:center;justify-content:center;border:2px solid #000">${t === 's' ? '梯' : '𨋢'}</div>` });
-function drawItem(it) {
-  const D = LAYERS[it.k]; let lyr;
-  if (it.k === 'lift') lyr = L.marker(it.g[0], { icon: liftIcon(it.t), interactive: false, keyboard: false });
-  else lyr = L.polyline(it.g, { color: D.color, weight: it.k === 'steps' ? 5 : 6, opacity: it.k === 'cool' ? .85 : it.k === 'cover' ? .65 : .9, dashArray: it.k === 'steps' ? '8 8' : null, lineCap: 'round', interactive: false });
-  ui.lg[it.k].addLayer(lyr);
-}
 async function loadLayers() {
-  const m = ui.map; if (!m || !ui.lg || !anyLayer()) return;
-  if (m.getZoom() < 15) return setMapMsg('請放大地圖至街道級別（≥15）');
+  const m = ui.map; if (!m || !anyLayer()) return;
+  if (m.getZoom() < 14.5) return setMapMsg('請放大地圖至街道級別（≥14.5）');
   const b = m.getBounds(), f = v => Math.floor(v * 100) / 100, c = v => Math.ceil(v * 100) / 100;
   const s = f(b.getSouth()), w = f(b.getWest()), n = c(b.getNorth()), e = c(b.getEast());
-  if (n - s > 0.05 || e - w > 0.06) return setMapMsg('範圍太大，請放大地圖');
+  if (n - s > 0.06 || e - w > 0.08) return setMapMsg('範圍太大，請放大地圖');
   const key = `ly42|${s}|${w}|${n}|${e}`;
   if (ui.layBusy === key) return; ui.layBusy = key;
   try {
@@ -1325,7 +1475,9 @@ async function loadLayers() {
       try { ({ data, src } = await fetchLayerData(s, w, n, e)); cacheSet(key, data); }
       catch (_) { return setMapMsg('❌ 圖層資料載入失敗，稍後再試'); }
     }
-    data.forEach(it => { if (!ui.items.has(it.id)) { ui.items.set(it.id, it); drawItem(it); } });
+    ui.items = ui.items || new Map();
+    data.forEach(it => { if (!ui.items.has(it.id)) ui.items.set(it.id, it); });
+    syncWalkerGeoJson();
     const cnt = {}; ui.items.forEach(it => cnt[it.k] = (cnt[it.k] || 0) + 1);
     setMapMsg(`${src}：` + Object.keys(LAYERS).map(k => `${LAYERS[k].icon}${cnt[k] || 0}`).join(' '));
     if (ui.route && ui.route.status === 'done') renderRoute();
@@ -1392,13 +1544,11 @@ async function nominatimSearch(q, bias, limit) {
   const key = `nom|${q}|${bias ? bias.join(',') : ''}|${limit || 8}`, hit = cacheGet(key, 30 * DAY); if (hit) return hit;
   const parse = arr => (Array.isArray(arr) ? arr : []).map(x => ({ lat: +x.lat, lng: +x.lon, name: x.name || (x.display_name || '').split(',')[0], full: x.display_name || '', en: '', src: 'OSM' }))
     .filter(x => x.lat >= 22.13 && x.lat <= 22.58 && x.lng >= 113.81 && x.lng <= 114.46);
-  // 1) 標準 Nominatim countrycodes=hk
   let res = [];
   try {
     const u1 = `https://nominatim.openstreetmap.org/search?format=json&countrycodes=hk&limit=${limit || 8}&accept-language=zh-HK&q=${encodeURIComponent(q)}`;
     res = parse(await jfetch(u1, { timeout: 10000 }));
-  } catch (_) { /* 逾時或失敗繼續 */ }
-  // 2) 因 OSM 將香港歸入 cn 邊界，若 hk 無結果則限定香港經緯度框 + countrycodes=hk,cn
+  } catch (_) { }
   if (!res.length) {
     try {
       const vb = bias ? `${bias[1] - .06},${bias[0] + .06},${bias[1] + .06},${bias[0] - .06}` : '113.81,22.57,114.45,22.14';
@@ -1417,12 +1567,10 @@ async function nominatimSearch(q, bias, limit) {
 }
 async function smartSearch(q, bias, limit) {
   const n = limit || 8;
-  // 1) 優先呼叫政府 ALS API；超時／被中止／CORS 失敗時在 catch 無縫 Fallback，絕不拋出 AbortError
   try {
     const r = await alsSearch(q, n);
     if (r.length) return r.slice(0, n);
   } catch (_) { /* 無縫進入 Fallback */ }
-  // 2) Fallback：並行查詢地政總署 GeoInfo Map（精準屋苑座數）與 OpenStreetMap Nominatim
   const [ldRes, nomRes] = await Promise.allSettled([landsdSearch(q, n), nominatimSearch(q, bias, n)]);
   const out = [], seen = new Set();
   const push = list => (list || []).forEach(x => {
@@ -1448,7 +1596,7 @@ function destSectionHtml() {
     <div id="routeBox">${routeHtml()}</div>`;
 }
 
-/* ---- 路線 + 海拔分析 ---- */
+/* ---- 路線 + 海拔分析（MapLibre 3D GeoJSON + Marker）---- */
 function samplePts(line, n) {
   const cum = [0]; for (let i = 1; i < line.length; i++) cum.push(cum[i - 1] + hv({ lat: line[i - 1][0], lng: line[i - 1][1] }, { lat: line[i][0], lng: line[i][1] }));
   const tot = cum[cum.length - 1], out = []; let j = 0;
@@ -1480,7 +1628,7 @@ async function analyze(from, to) {
     ui.route = res;
     ui.hl = null; ui.noBus = false;
     if (res.steep) highlightBus(from, to);
-    drawRoute(); renderRoute(); renderBus();
+    drawRoute(true); renderRoute(); renderBus();
   } catch (e) { ui.route = { status: 'err', msg: errMsg(e, '路線分析失敗，請重試') }; renderRoute(); }
 }
 function highlightBus(from, to) {
@@ -1494,7 +1642,7 @@ function highlightBus(from, to) {
   if (!groups.length) groups = a.groups.map((g, i) => i);
   ui.hl = { area: a.name, groups };
   if (S.pick.navArea !== a.name) { S.pick.navArea = a.name; save(); render(); }
-  groups.forEach(gi => presetDefs(a, gi).forEach(busQuery)); // 自動查詢高亮路線 ETA
+  groups.forEach(gi => presetDefs(a, gi).forEach(busQuery));
 }
 const isHl = (a, gi) => !!(ui.hl && ui.hl.area === a.name && ui.hl.groups.includes(gi));
 function pinHtml() {
@@ -1502,18 +1650,35 @@ function pinHtml() {
   const a = areaOf(ui.hl.area); if (!a) return '';
   return ui.hl.groups.map(gi => `<div class="hl mb-2"><div class="font-bold text-sm mb-2">${esc(a.groups[gi].title)}</div>${presetDefs(a, gi).map(busRow).join('')}</div>`).join('');
 }
-function drawRoute() {
+function clearRouteVisuals() {
+  const m = ui.map;
+  if (m && ui.styleReady && m.getSource('hkwc-route-src')) m.getSource('hkwc-route-src').setData(emptyFc());
+  if (ui.routeMarks) { ui.routeMarks.forEach(mk => mk.remove()); ui.routeMarks = []; }
+}
+function mkPin(bg, txt) {
+  const el = document.createElement('div');
+  el.style.cssText = `width:24px;height:24px;border-radius:50%;background:${bg};color:#fff;font-weight:900;font-size:12px;display:flex;align-items:center;justify-content:center;border:3px solid #fff;box-shadow:0 2px 8px rgba(0,0,0,.6);pointer-events:none`;
+  el.textContent = txt; return el;
+}
+function drawRoute(fit = true) {
   const m = ui.map, r = ui.route; if (!m) return;
-  if (ui.routeLayer) { m.removeLayer(ui.routeLayer); ui.routeLayer = null; }
+  clearRouteVisuals();
   if (!r || r.status !== 'done') return;
-  const col = !r.hasEl ? '#60a5fa' : r.steep ? '#ef4444' : '#22c55e', o = { pane: 'routePane', interactive: false };
-  ui.routeLayer = L.layerGroup([
-    L.polyline(r.line, { ...o, color: '#000', weight: 11, opacity: .5 }),
-    L.polyline(r.line, { ...o, color: col, weight: 7, opacity: .95, dashArray: r.fallback ? '4 10' : null }),
-    L.circleMarker([r.from.lat, r.from.lng], { ...o, radius: 8, color: '#fff', weight: 3, fillColor: '#22c55e', fillOpacity: 1 }),
-    L.circleMarker([r.to.lat, r.to.lng], { ...o, radius: 8, color: '#fff', weight: 3, fillColor: '#ef4444', fillOpacity: 1 })
-  ]).addTo(m);
-  m.fitBounds(L.latLngBounds(r.line), { padding: [60, 60], maxZoom: 18 });
+  const col = !r.hasEl ? '#60a5fa' : r.steep ? '#ef4444' : '#22c55e';
+  const coords = r.line.map(p => [p[1], p[0]]);
+  if (ui.styleReady && m.getSource('hkwc-route-src')) {
+    m.getSource('hkwc-route-src').setData({ type: 'FeatureCollection', features: [{ type: 'Feature', geometry: { type: 'LineString', coordinates: coords }, properties: { color: col } }] });
+    if (m.getLayer('hkwc-route-line')) m.setPaintProperty('hkwc-route-line', 'line-dasharray', r.fallback ? [1.5, 2] : [1, 0]);
+  }
+  ui.routeMarks = [
+    new maplibregl.Marker({ element: mkPin('#22c55e', '起') }).setLngLat([r.from.lng, r.from.lat]).addTo(m),
+    new maplibregl.Marker({ element: mkPin('#ef4444', '終') }).setLngLat([r.to.lng, r.to.lat]).addTo(m)
+  ];
+  if (fit) {
+    const b = new maplibregl.LngLatBounds();
+    coords.forEach(c => b.extend(c));
+    m.fitBounds(b, { padding: 60, maxZoom: 17.5, pitch: ui.is2d ? 0 : 55, duration: 700 });
+  }
 }
 function coverShare(r) {
   if (!ui.items || !ui.items.size) return null;

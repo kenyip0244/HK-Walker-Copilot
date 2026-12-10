@@ -1,5 +1,5 @@
-const CACHE = 'hkwc-v4-2';
-const SHELL = ['./', './index.html', './app.js?v=4.2', './manifest.json', './icons/icon-192.png', './icons/icon-512.png'];
+const CACHE = 'hkwc-v5';
+const SHELL = ['./', './index.html', './app.js?v=5', './manifest.json', './icons/icon-192.png', './icons/icon-512.png'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));
@@ -16,7 +16,7 @@ self.addEventListener('fetch', e => {
   const req = e.request;
   if (req.method !== 'GET') return;
   const u = new URL(req.url);
-  // 只快取本站、Tailwind 及 Leaflet CDN；地圖圖磚與所有外部 API（ETA/ALS/CSDI/Overpass/海拔）必須即時不經快取
+  // 只快取本站、Tailwind 及 MapLibre CDN；地圖圖磚、3D 地形與所有外部 API 必須即時不經快取
   if (u.origin !== self.location.origin && u.hostname !== 'cdn.tailwindcss.com' && u.hostname !== 'unpkg.com') return;
 
   // 本站檔案採用 Network-First（確保部署更新後即時生效，離線時自動回退快取）
