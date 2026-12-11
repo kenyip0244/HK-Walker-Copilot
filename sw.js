@@ -1,4 +1,4 @@
-const CACHE = 'hkwc-v6';
+const CACHE = 'hkwc-v6-1';
 const SHELL = ['./', './index.html', './app.js?v=6', './manifest.json', './icons/icon-192.png', './icons/icon-512.png'];
 
 self.addEventListener('install', e => {
