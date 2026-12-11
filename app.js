@@ -818,6 +818,17 @@ function conflicts(sh) {
   const a = shiftTimes(sh);
   return S.shifts.filter(o => o.id !== sh.id).filter(o => { const b = shiftTimes(o); return a.s < b.e && b.s < a.e; });
 }
+function shiftDistrictOptions(sel) {
+  let picked = false;
+  const opt = (val, label) => {
+    const isSel = !picked && val === sel;
+    if (isSel) picked = true;
+    return `<option value="${esc(val)}" ${isSel ? 'selected' : ''}>${esc(label)}</option>`;
+  };
+  const fav = `<optgroup label="⭐ 常用戰區">${S.districts.map(x => { const a = areaOf(x); return opt(x, a && a.name === x ? `${x} (${a.fp})` : x); }).join('')}</optgroup>`;
+  const fpAll = REGIONS.map(r => `<optgroup label="🇭🇰 foodpanda · ${r}">${AREAS.filter(a => a.region === r).map(a => opt(a.name, `${a.name} (${a.fp})`)).join('')}</optgroup>`).join('');
+  return fav + fpAll;
+}
 function viewAlarm() {
   const now = Date.now(), perm = 'Notification' in window ? Notification.permission : 'unsupported';
   const list = S.shifts.slice().sort((a, b) => shiftTimes(a).s - shiftTimes(b).s);
@@ -851,7 +862,7 @@ function viewAlarm() {
     <div class="flex flex-wrap gap-2 mb-2">${S.platforms.map(p => `<button class="chip justify-center ${S.pick.platform === p ? 'on' : ''}" data-act="pickPlatform" data-v="${p}">${esc(p)}</button>`).join('')}</div>
     <div class="grid grid-cols-2 gap-2 mb-2">
       <div><div class="lbl">日期</div><input id="shDate" type="date" class="inp" value="${todayStr()}"></div>
-      <div><div class="lbl">區域</div><select id="shDist" class="inp">${S.districts.map(x => `<option ${x === S.pick.district ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select></div>
+      <div><div class="lbl">區域（常用＋全港 34 區）</div><select id="shDist" class="inp text-sm">${shiftDistrictOptions(S.pick.district)}</select></div>
       <div><div class="lbl">開始</div><input id="shStart" type="time" class="inp" value="18:00"></div>
       <div><div class="lbl">結束</div><input id="shEnd" type="time" class="inp" value="23:00"></div>
       <div><div class="lbl">提前幾多分鐘出門提示</div><input id="shLeave" type="number" inputmode="numeric" class="inp" value="${ad.leaveMin}"></div>
@@ -965,8 +976,13 @@ function renderModal() {
       <div class="font-bold mb-2">🏙️ 地區管理</div>
       <div class="flex flex-wrap gap-2 mb-2">${S.districts.map(x => `<button class="chip" data-act="delDistrict" data-v="${esc(x)}">${esc(x)} ✕</button>`).join('')}</div>
       ${ui.addingDist
-        ? `<div class="flex gap-2 mb-4"><input id="newDistInp" class="inp" placeholder="輸入地區名稱，例如 啟德"><button class="btn btn-primary shrink-0" data-act="submitAddDist">確定</button><button class="btn btn-ghost shrink-0" data-act="toggleAddDist">取消</button></div>`
-        : `<button class="btn w-full mb-4" data-act="toggleAddDist">＋新增地區</button>`}
+        ? `<div class="card mb-4 bg-neutral-950 border-neutral-700">
+            <div class="lbl mb-1">手動輸入自訂地區</div>
+            <div class="flex gap-2 mb-3"><input id="newDistInp" class="inp" placeholder="輸入地區名稱，例如 啟德"><button class="btn btn-primary shrink-0" data-act="submitAddDist">確定</button><button class="btn btn-ghost shrink-0" data-act="toggleAddDist">取消</button></div>
+            <div class="lbl mb-2">🇭🇰 或快速點選 foodpanda 官方 34 戰區（點選即加入並選中）</div>
+            <div class="max-h-56 overflow-y-auto pr-1">${REGIONS.map(r => `<div class="text-xs font-bold text-neutral-400 mt-2 mb-1">${r}</div><div class="flex flex-wrap gap-1.5">${AREAS.filter(a => a.region === r).map(a => { const has = S.districts.includes(a.name); return `<button class="chip text-xs ${has ? 'on' : ''}" style="min-height:40px;padding:0 10px" data-act="quickAddDist" data-v="${esc(a.name)}">${has ? '✓ ' : '＋'}${esc(a.name)}</button>`; }).join('')}</div>`).join('')}</div>
+          </div>`
+        : `<button class="btn w-full mb-4" data-act="toggleAddDist">＋新增地區（支援全港 34 區快選）</button>`}
       <div class="font-bold mb-2">🛵 平台與錢包負數上限（HK$）</div>
       <div class="grid gap-2 mb-2">${S.platforms.map(p => `<div class="flex items-end gap-2"><div class="flex-1"><div class="lbl">${esc(p)}</div><input class="inp" type="number" inputmode="numeric" data-limit="${esc(p)}" value="${S.cod.limits[p]}"></div><button class="btn btn-ghost" data-act="delPlatform" data-v="${esc(p)}" aria-label="刪除平台 ${esc(p)}">✕</button></div>`).join('')}</div>
       ${ui.addingPlat
@@ -1005,13 +1021,22 @@ const A = {
     if (!navigator.geolocation) return toast('此裝置不支援定位');
     navigator.geolocation.getCurrentPosition(p => window.open(`https://www.google.com/maps/search/港鐵站/@${p.coords.latitude},${p.coords.longitude},16z`, '_blank'), () => toast('未能取得位置，請允許定位權限'), { timeout: 10000 });
   },
-  addDistrict: () => { ui.modal = true; ui.addingDist = true; renderModal(); setTimeout(() => { const i = $('#newDistInp'); if (i) i.focus(); }, 40); },
-  toggleAddDist: () => { ui.addingDist = !ui.addingDist; renderModal(); if (ui.addingDist) setTimeout(() => { const i = $('#newDistInp'); if (i) i.focus(); }, 40); },
+  addDistrict: () => { ui.modal = true; ui.addingDist = true; ui.closeAfterAddDist = true; renderModal(); setTimeout(() => { const i = $('#newDistInp'); if (i) i.focus(); }, 40); },
+  toggleAddDist: () => { ui.addingDist = !ui.addingDist; ui.closeAfterAddDist = false; renderModal(); if (ui.addingDist) setTimeout(() => { const i = $('#newDistInp'); if (i) i.focus(); }, 40); },
+  quickAddDist: el => {
+    const n = el.dataset.v; if (!n) return;
+    if (!S.districts.includes(n)) S.districts.push(n);
+    S.pick.district = n; S.pick.navArea = n;
+    if (ui.closeAfterAddDist) { ui.modal = false; ui.addingDist = false; ui.closeAfterAddDist = false; }
+    save(); render(); toast('✅ 已選取並同步戰區：' + n);
+  },
   submitAddDist: () => {
     const n = (($('#newDistInp') || {}).value || '').trim();
     if (!n) return toast('請輸入地區名稱');
     if (!S.districts.includes(n)) S.districts.push(n);
-    S.pick.district = n; ui.addingDist = false; save(); render(); toast('✅ 已新增地區：' + n);
+    S.pick.district = n; ui.addingDist = false;
+    if (ui.closeAfterAddDist) { ui.modal = false; ui.closeAfterAddDist = false; }
+    save(); render(); toast('✅ 已新增地區：' + n);
   },
   delDistrict: el => {
     if (S.districts.length <= 1) return toast('至少保留一個地區');
