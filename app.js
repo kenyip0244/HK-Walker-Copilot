@@ -27,7 +27,7 @@ const defaults = () => ({
   cod: { total: 0, platform: 'foodpanda', limits: { foodpanda: 600, KeeTa: 600 }, log: [] },
   shifts: [],
   alarmDefaults: { leaveMin: 30, bookRemind: 5 },
-  weeklyGrab: { enabled: true, day: 3, time: '21:00', remindMin: 5, fired: {} }
+  weeklyGrab: { enabled: true, batch: 'b6', day: 3, time: '21:00', remindMin: 5, fired: {} }
 });
 
 let S = load();
@@ -57,9 +57,10 @@ function sanitize(s) {
   if (s.bus.cacheV !== 5) { s.bus.cache = {}; s.bus.cacheV = 5; } // 路線分組更新：清除舊配對快取
   if (!s.pick.layers || typeof s.pick.layers !== 'object') s.pick.layers = { cool: false, cover: true, lift: false, steps: false };
   if (!['dark', 'liberty', 'sat'].includes(s.pick.baseMap)) s.pick.baseMap = 'dark';
-  if (!s.weeklyGrab || typeof s.weeklyGrab !== 'object') s.weeklyGrab = { enabled: true, day: 3, time: '21:00', remindMin: 5, fired: {} };
+  if (!s.weeklyGrab || typeof s.weeklyGrab !== 'object') s.weeklyGrab = { enabled: true, batch: 'b6', day: 3, time: '21:00', remindMin: 5, fired: {} };
   if (typeof s.weeklyGrab.day !== 'number') s.weeklyGrab.day = 3;
   if (!s.weeklyGrab.time) s.weeklyGrab.time = '21:00';
+  if (!s.weeklyGrab.batch) s.weeklyGrab.batch = (s.weeklyGrab.day === 3 && s.weeklyGrab.time === '21:00') ? 'b6' : 'custom';
   if (typeof s.weeklyGrab.remindMin !== 'number') s.weeklyGrab.remindMin = 5;
   if (!s.weeklyGrab.fired || typeof s.weeklyGrab.fired !== 'object') s.weeklyGrab.fired = {};
   s.platforms.forEach(p => { if (!(s.cod.limits[p] > 0)) s.cod.limits[p] = 600; });
@@ -762,6 +763,15 @@ function viewCod() {
 
 /* ================= 更份鬧鐘 ================= */
 const WEEKDAYS = ['星期日', '星期一', '星期二', '星期三', '星期四', '星期五', '星期六'];
+const FP_BATCHES = [
+  { id: 'b1', label: '第 1 組別（首 10%）— 週三 16:00', day: 3, time: '16:00' },
+  { id: 'b2', label: '第 2 組別（11%–30%）— 週三 21:00', day: 3, time: '21:00' },
+  { id: 'b3', label: '第 3 組別（31%–60%）— 週四 16:00', day: 4, time: '16:00' },
+  { id: 'b4', label: '第 4 組別（61%–100%）— 週四 21:00', day: 4, time: '21:00' },
+  { id: 'b5', label: '第 5 組別（閒置）— 週五 16:00', day: 5, time: '16:00' },
+  { id: 'b6', label: '第 6 組別（新加入・預設）— 週三 21:00', day: 3, time: '21:00' },
+  { id: 'custom', label: '自訂時間（KeeTa／其他）' }
+];
 function nextWeeklyGrab(wg, refNow) {
   const now = new Date(refNow || Date.now());
   const [hh, mm] = (wg.time || '21:00').split(':').map(n => parseInt(n, 10) || 0);
@@ -801,14 +811,16 @@ function viewAlarm() {
   if (perm !== 'granted') h += `<section class="card mb-3 border-amber-500"><div class="font-bold mb-2">🔔 ${perm === 'denied' ? '通知已被封鎖，請喺瀏覽器／系統設定開啟' : perm === 'unsupported' ? '此瀏覽器不支援通知（仍會顯示畫面提示）' : '需要開啟通知權限先會提醒你'}</div>
     ${perm === 'default' ? '<button class="btn btn-warn w-full" data-act="askNotif">啟用通知</button>' : ''}</section>`;
   h += `<section class="card mb-3" style="border:2px solid ${wg.enabled ? '#f59e0b' : '#404040'}">
-    <div class="flex items-center justify-between gap-2 mb-1">
+    <div class="flex items-center justify-between gap-2 mb-2">
       <div class="font-extrabold text-amber-400">⏰ 每週固定搶更倒數</div>
       <button class="chip text-xs ${wg.enabled ? 'on' : ''}" style="min-height:48px;padding:0 12px" data-act="toggleWeeklyGrab">${wg.enabled ? '🔔 循環提醒：開' : '🔕 已暫停'}</button>
     </div>
+    <div class="lbl mb-1">foodpanda 組別（Batch）快速預設</div>
+    <select class="inp text-sm mb-2" data-wg="batch">${FP_BATCHES.map(b => `<option value="${b.id}" ${wg.batch === b.id ? 'selected' : ''}>${esc(b.label)}</option>`).join('')}</select>
     <div class="text-sm text-neutral-300">逢${WEEKDAYS[wg.day]} ${esc(wg.time)} 放更（下一次：<b>${esc(nextWgStr)}</b>）</div>
     <div class="big text-center text-3xl my-2 ${wg.enabled ? 'text-amber-400' : 'text-neutral-500'}" id="weeklyCd" data-wg-ts="${nextWgTs}">${fmtDaysDur(nextWgTs - now)}</div>
     <div class="text-xs text-center text-neutral-400 mb-3">提前 ${wg.remindMin} 分鐘發送瀏覽器通知及震動提醒</div>
-    <details><summary class="btn btn-sm w-full">⚙️ 自訂每週搶更時間／提前提醒</summary>
+    <details ${wg.batch === 'custom' ? 'open' : ''}><summary class="btn btn-sm w-full">⚙️ 自訂每週搶更時間／提前提醒</summary>
       <div class="grid grid-cols-3 gap-2 mt-3">
         <div><div class="lbl">星期</div><select class="inp text-base" data-wg="day">${WEEKDAYS.map((w, i) => `<option value="${i}" ${wg.day === i ? 'selected' : ''}>${w}</option>`).join('')}</select></div>
         <div><div class="lbl">放更時間</div><input type="time" class="inp text-base" data-wg="time" value="${esc(wg.time)}"></div>
@@ -1182,8 +1194,14 @@ document.addEventListener('change', e => {
   if (t.dataset.nav === 'area') { S.pick.navArea = t.value; save(); render(); return; }
   if (t.dataset.wg) {
     const k = t.dataset.wg;
-    if (k === 'day') S.weeklyGrab.day = parseInt(t.value, 10) || 0;
-    else if (k === 'time' && t.value) S.weeklyGrab.time = t.value;
+    if (k === 'batch') {
+      const b = FP_BATCHES.find(x => x.id === t.value);
+      S.weeklyGrab.batch = b ? b.id : 'custom';
+      if (b && b.day != null && b.time) { S.weeklyGrab.day = b.day; S.weeklyGrab.time = b.time; }
+      save(); render(); toast(b && b.time ? `✅ 已套用 ${b.label}` : '⚙️ 已切換至自訂搶更時間'); return;
+    }
+    if (k === 'day') { S.weeklyGrab.day = parseInt(t.value, 10) || 0; S.weeklyGrab.batch = 'custom'; }
+    else if (k === 'time' && t.value) { S.weeklyGrab.time = t.value; S.weeklyGrab.batch = 'custom'; }
     else if (k === 'remindMin') S.weeklyGrab.remindMin = Math.max(0, parseInt(t.value, 10) || 0);
     save(); render(); toast('✅ 已更新每週固定搶更設定'); return;
   }
