@@ -1,5 +1,5 @@
-const CACHE = 'hkwc-v5-5';
-const SHELL = ['./', './index.html', './app.js?v=5.5', './manifest.json', './icons/icon-192.png', './icons/icon-512.png'];
+const CACHE = 'hkwc-v6';
+const SHELL = ['./', './index.html', './app.js?v=6', './manifest.json', './icons/icon-192.png', './icons/icon-512.png'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));

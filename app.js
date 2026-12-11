@@ -140,8 +140,8 @@ function render() {
 }
 
 /* ================= 駁腳導航 ================= */
-const API = { kmb: 'https://data.etabus.gov.hk/v1/transport/kmb', ctb: 'https://rt.data.gov.hk/v2/transport/citybus', gmb: 'https://data.etagmb.gov.hk', mtrb: 'https://rt.data.gov.hk/v1/transport/mtr/bus/getSchedule' };
-const CO = { KMB: { name: '九巴', color: '#ef4444' }, CTB: { name: '城巴', color: '#facc15' }, GMB: { name: '專線小巴', color: '#22c55e' }, MTRB: { name: '港鐵巴士', color: '#a855f7' } };
+const API = { kmb: 'https://data.etabus.gov.hk/v1/transport/kmb', ctb: 'https://rt.data.gov.hk/v2/transport/citybus', gmb: 'https://data.etagmb.gov.hk', mtrb: 'https://rt.data.gov.hk/v1/transport/mtr/bus/getSchedule', nlb: 'https://rt.data.gov.hk/v2/transport/nlb' };
+const CO = { KMB: { name: '九巴', color: '#ef4444' }, CTB: { name: '城巴', color: '#facc15' }, NLB: { name: '嶼巴', color: '#0ea5e9' }, GMB: { name: '專線小巴', color: '#22c55e' }, MTRB: { name: '港鐵巴士', color: '#a855f7' } };
 const GMB_REGION = { NT: '新界', KLN: '九龍', HKI: '港島' };
 const REGIONS = ['新界西', '新界東及離島', '九龍', '港島'];
 /* 全港 34 個 foodpanda 官方 Walker 區域預設資料庫：
@@ -193,11 +193,11 @@ const AREAS = [
     guides: [
       IN('區內極密駁腳神器', '善用輕鐵 705 / 706 循環線及港鐵巴士 K73 / K76。'),
       C('+WOO 嘉湖、天盛商場、頌富商場', '全平地大馬路與寬闊單車徑旁行人路，幾乎無大斜路（僅個別天橋上落斜）。', '天水圍站', ['嘉湖山莊', '天盛商場', '頌富商場'])] },
-  { name: '東涌', fp: 'Tung chung walker', c: [22.2891, 113.9412], region: '新界西', alias: [], groups: [],
+  { name: '東涌', fp: 'Tung chung walker', c: [22.2891, 113.9412], region: '新界西', alias: [], groups: [
+      { title: '東涌站 → 逸東邨／滿東邨／迎東邨（嶼巴）', kws: ['東涌站', '逸東'], keywords: ['逸東', '滿東', '迎東', '裕東', '昇薈', '映灣園', '藍天海岸', '北大嶼山醫院'], routes: [['NLB', '38'], ['NLB', '37M'], ['NLB', '37'], ['NLB', '37H'], ['NLB', '38X'], ['NLB', '39M'], ['NLB', '34']] }],
     guides: [
-      IN('嶼巴駁腳（東涌站 → 逸東／滿東）', '搭新大嶼山巴士 37 / 37M / 38（嶼巴暫未接入即時 ETA，建議用 Google Maps 查班次）。'),
       C('東薈城名店倉 ↔ 港鐵東涌站 ↔ 映灣園／藍天海岸', '有蓋通道連接。', '東涌站', ['東薈城', '映灣園', '藍天海岸']),
-      SL('滿東邨／逸東邨', '非斜路但步距極長，強烈建議搭嶼巴 37/37M/38。', '東涌站', ['逸東邨', '滿東邨'])] },
+      SL('滿東邨／逸東邨／迎東邨', '非斜路但步距極長（1.5–2km），強烈建議搭嶼巴 38/37M/37/37H/39M。', '東涌站', ['逸東邨', '滿東邨', '迎東邨'])] },
 
   /* ---- 二、新界東及離島（10 區）---- */
   { name: '沙田', fp: 'Sha tin walker', c: [22.3825, 114.188], region: '新界東及離島', alias: [], groups: [
@@ -431,6 +431,18 @@ async function loadRoute(co, route, regions) {
       dirs.push({ co, route, dir: ud, dest: ud === 'U' ? '去程方向' : '回程方向', label: `${ud === 'U' ? '去程' : '回程'}（共 ${ids.length} 站；港鐵未公開站名，只顯示站號）`,
         stops: ids.map((s, i) => ({ seq: i + 1, id: s.busStopId, name: `第 ${i + 1} 站（${s.busStopId}）` })) });
     }
+  } else if (co === 'NLB') {
+    const all = await nlbRoutes();
+    const matched = all.filter(r => String(r.routeNo).toUpperCase() === route);
+    for (const r of matched) {
+      try {
+        const j = await jget(`${API.nlb}/stop.php?action=list&routeId=${r.routeId}`);
+        const st = j.stops || [];
+        if (!st.length) continue;
+        dirs.push(mkDir({ co, route, routeId: String(r.routeId),
+          stops: st.map((s, i) => ({ seq: i + 1, id: String(s.stopId), name: s.stopName_c || String(s.stopId), lat: +s.latitude, lng: +s.longitude })) }));
+      } catch (_) { }
+    }
   } else {
     // 小巴路線號全港重複：用 region 過濾（NT/KLN/HKI）
     const regs = regions && regions.length ? regions : ['NT', 'KLN', 'HKI'];
@@ -476,6 +488,13 @@ async function fetchEta(e) {
     if (!st) throw new Error('港鐵巴士暫無此站資料（可能未服務時段）');
     note = st.busStopStatusRemarkContent || '';
     rows = (st.bus || []).map(b => { let sec = +b.arrivalTimeInSecond; if (!(sec < 108000)) sec = +b.departureTimeInSecond; return { min: sec < 108000 ? Math.max(0, Math.round(sec / 60)) : null, rmk: b.busRemark || '' }; }).filter(x => x.min != null).slice(0, 3);
+  } else if (e.co === 'NLB') {
+    const j = await jget(`${API.nlb}/stop.php?action=estimatedArrivals&routeId=${e.routeId}&stopId=${e.stopId}&language=zh`);
+    const arr = j.estimatedArrivals || [];
+    rows = arr.slice(0, 3).map(x => {
+      const ts = x.estimatedArrivalTime ? new Date(x.estimatedArrivalTime.replace(' ', 'T') + '+08:00').getTime() : NaN;
+      return { min: isNaN(ts) ? null : Math.max(0, Math.round((ts - now) / 60000)), rmk: x.noGPS ? '原定班次' : '' };
+    }).filter(x => x.min != null);
   } else {
     let arr = (await jget(`${API.gmb}/eta/route-stop/${e.routeId}/${e.routeSeq}/${e.stopSeq}`)).data;
     if (!Array.isArray(arr)) arr = (arr && arr.eta) || [];
@@ -602,7 +621,7 @@ function viewNav() {
     <div class="font-extrabold mb-2">🚌 實時到站 · ${esc(cur)}（最近 3 班）</div>
     <div id="busBox">${busHtml()}</div>
     <details class="mt-3"><summary class="btn w-full">➕ 新增站點（輸入路線號）</summary>
-      <div class="mt-3 grid grid-cols-2 gap-2"><select id="busCo" class="inp"><option value="KMB">九巴</option><option value="CTB">城巴</option><option value="GMB">專線小巴</option><option value="MTRB">港鐵巴士</option></select>
+      <div class="mt-3 grid grid-cols-2 gap-2"><select id="busCo" class="inp"><option value="KMB">九巴</option><option value="CTB">城巴</option><option value="NLB">嶼巴</option><option value="GMB">專線小巴</option><option value="MTRB">港鐵巴士</option></select>
         <select id="busReg" class="inp"><option value="">小巴地區：全部</option><option value="NT">新界小巴</option><option value="KLN">九龍小巴</option><option value="HKI">港島小巴</option></select></div>
       <input id="busRoute" class="inp mt-2" placeholder="路線號 例如 42M" autocapitalize="characters">
       <button class="btn btn-primary w-full mt-2" data-act="busLoad">載入站點</button>
@@ -1072,8 +1091,9 @@ const A = {
     } catch (e) { ui.route = { status: 'err', msg: errMsg(e, '路線分析失敗，請稍後重試') }; renderRoute(); }
   },
   routeFromGps: () => { if (ui.route && ui.route.to && ui.pos) analyze(ui.pos, ui.route.to); },
+  refreshP2P: () => { if (ui.route && ui.route.status === 'done') runP2P(ui.route); },
   routeClear: () => {
-    ui.route = null; ui.hl = null; ui.noBus = false;
+    ui.route = null; ui.hl = null; ui.noBus = false; ui.p2p = null;
     clearRouteVisuals();
     renderRoute(); renderBus();
   },
@@ -1749,8 +1769,260 @@ function matchGroups(a, to) {
   });
   return matched;
 }
+/* ---- 五大營運商點對點中途站配對＋最近上車站實時 ETA（KMB / CTB / NLB / MTRB / GMB）---- */
+const STOP_TTL = 7 * DAY;
+function lsGet(k, ttl) { try { const o = JSON.parse(localStorage.getItem(k)); return o && Date.now() - o.t < ttl ? o.v : null; } catch (_) { return null; } }
+function lsSet(k, v) { try { localStorage.setItem(k, JSON.stringify({ t: Date.now(), v })); } catch (_) { } }
+async function pool(arr, n, fn) {
+  const out = [], q = [...arr];
+  await Promise.all(Array.from({ length: Math.min(n, arr.length) }, async () => {
+    while (q.length) { const x = q.shift(); try { const r = await fn(x); if (r !== undefined) out.push(r); } catch (_) { } }
+  }));
+  return out;
+}
+async function kmbAllStops() {
+  if (ui._kmbAll) return ui._kmbAll;
+  let arr = lsGet('hkwc.kmbStops.v1', STOP_TTL);
+  if (!arr) {
+    const j = await jfetch(API.kmb + '/stop', { timeout: 10000 });
+    arr = (j.data || []).map(s => [s.stop, s.name_tc, +(+s.lat).toFixed(5), +(+s.long).toFixed(5)]);
+    if (arr.length) lsSet('hkwc.kmbStops.v1', arr);
+  }
+  return ui._kmbAll = arr.map(([id, name, lat, lng]) => ({ id, name, lat, lng }));
+}
+async function nlbRoutes() {
+  if (ui._nlbRoutes) return ui._nlbRoutes;
+  let arr = lsGet('hkwc.nlbRoutes.v1', STOP_TTL);
+  if (!arr) {
+    const j = await jfetch(API.nlb + '/route.php?action=list', { timeout: 10000 });
+    arr = (j.routes || []).map(r => ({ routeId: r.routeId, routeNo: r.routeNo, routeName_c: r.routeName_c }));
+    if (arr.length) lsSet('hkwc.nlbRoutes.v1', arr);
+  }
+  return ui._nlbRoutes = arr;
+}
+function nearRoutesOf(co, from, to) {
+  const set = new Map();
+  for (const a of AREAS) {
+    if (!a.c) continue;
+    const d1 = hv(from, { lat: a.c[0], lng: a.c[1] }), d2 = hv(to, { lat: a.c[0], lng: a.c[1] });
+    if (d1 > 4500 && d2 > 4500) continue;
+    for (const g of a.groups) for (const rt of g.routes) {
+      if (rt[0] === co) set.set(`${rt[1]}|${rt[2] || ''}`, { route: rt[1], region: rt[2] });
+    }
+  }
+  return [...set.values()];
+}
+async function findKmbP2P(from, to) {
+  const stops = await kmbAllStops();
+  const os = stops.map(s => ({ ...s, d: hv(from, s) })).filter(s => s.d <= 400).sort((a, b) => a.d - b.d).slice(0, 20);
+  const ds = stops.map(s => ({ ...s, d: hv(to, s) })).filter(s => s.d <= 450).sort((a, b) => a.d - b.d).slice(0, 20);
+  if (!os.length || !ds.length) return [];
+  const getE = async s => ({ s, data: (await jfetch(`${API.kmb}/stop-eta/${s.id}`, { timeout: 10000 })).data || [] });
+  const [oe, de] = await Promise.all([pool(os, 6, getE), pool(ds, 6, getE)]);
+  const oByStop = new Map(), dMap = new Map(), now = Date.now();
+  for (const { s, data } of oe) for (const x of data) {
+    if (!x.route || x.seq == null) continue;
+    const k = `${x.route}|${x.dir}|${x.service_type}`, sk = `${k}|${s.id}`;
+    if (!oByStop.has(sk)) oByStop.set(sk, { k, s, seq: +x.seq, route: x.route, dest: x.dest_tc || '', etas: [] });
+    if (x.eta) oByStop.get(sk).etas.push(Math.max(0, Math.round((new Date(x.eta) - now) / 60000)));
+  }
+  const oMap = new Map();
+  for (const rec of oByStop.values()) {
+    const prev = oMap.get(rec.k);
+    if (!prev || rec.s.d < prev.s.d) oMap.set(rec.k, rec);
+  }
+  for (const { s, data } of de) for (const x of data) {
+    if (!x.route || x.seq == null) continue;
+    const k = `${x.route}|${x.dir}|${x.service_type}`;
+    const prev = dMap.get(k);
+    if (!prev || s.d < prev.s.d) dMap.set(k, { s, seq: +x.seq });
+  }
+  const out = [];
+  for (const [k, o] of oMap) {
+    const d = dMap.get(k);
+    if (d && o.seq < d.seq) {
+      out.push({ co: 'KMB', route: o.route, dest: o.dest, board: o.s.name, bd: Math.round(o.s.d), alight: d.s.name, ad: Math.round(d.s.d), stops: d.seq - o.seq, etas: [...new Set(o.etas)].sort((a, b) => a - b).slice(0, 3) });
+    }
+  }
+  return out;
+}
+async function findNlbP2P(from, to) {
+  if (from.lng > 114.04 && to.lng > 114.04) return []; // 僅大嶼山／東涌範圍查詢
+  const prio = ['37', '37M', '37H', '38', '38X', '39M', '34'];
+  const all = await nlbRoutes();
+  const cands = all.filter(r => prio.includes(String(r.routeNo).toUpperCase()));
+  let stopCache = lsGet('hkwc.nlbStops.v1', STOP_TTL) || {};
+  let dirty = false;
+  const routeStops = await pool(cands, 5, async r => {
+    let st = stopCache[r.routeId];
+    if (!st) {
+      const j = await jfetch(`${API.nlb}/stop.php?action=list&routeId=${r.routeId}`, { timeout: 10000 });
+      st = (j.stops || []).map(s => [String(s.stopId), s.stopName_c, +(+s.latitude).toFixed(5), +(+s.longitude).toFixed(5)]);
+      if (st.length) { stopCache[r.routeId] = st; dirty = true; }
+    }
+    return { r, stops: (st || []).map(([id, name, lat, lng], idx) => ({ id, name, lat, lng, seq: idx + 1 })) };
+  });
+  if (dirty) lsSet('hkwc.nlbStops.v1', stopCache);
+  const hits = [];
+  for (const { r, stops } of routeStops) {
+    let bestO = null, bestD = null;
+    for (const s of stops) {
+      const d1 = hv(from, s); if (d1 <= 400 && (!bestO || d1 < bestO.d)) bestO = { ...s, d: d1 };
+    }
+    if (!bestO) continue;
+    for (const s of stops) {
+      if (s.seq <= bestO.seq) continue;
+      const d2 = hv(to, s); if (d2 <= 450 && (!bestD || d2 < bestD.d)) bestD = { ...s, d: d2 };
+    }
+    if (bestD) hits.push({ r, bestO, bestD });
+  }
+  const now = Date.now();
+  return pool(hits.slice(0, 6), 4, async ({ r, bestO, bestD }) => {
+    let etas = [];
+    try {
+      const j = await jfetch(`${API.nlb}/stop.php?action=estimatedArrivals&routeId=${r.routeId}&stopId=${bestO.id}&language=zh`, { timeout: 10000 });
+      etas = (j.estimatedArrivals || []).slice(0, 3).map(x => {
+        const ts = x.estimatedArrivalTime ? new Date(x.estimatedArrivalTime.replace(' ', 'T') + '+08:00').getTime() : NaN;
+        return isNaN(ts) ? null : Math.max(0, Math.round((ts - now) / 60000));
+      }).filter(v => v != null);
+    } catch (_) { }
+    const dest = (r.routeName_c || '').split('>').pop().trim() || bestD.name;
+    return { co: 'NLB', route: r.routeNo, dest, board: bestO.name, bd: Math.round(bestO.d), alight: bestD.name, ad: Math.round(bestD.d), stops: bestD.seq - bestO.seq, etas };
+  });
+}
+async function findCtbP2P(from, to) {
+  const cands = nearRoutesOf('CTB', from, to).slice(0, 14);
+  if (!cands.length) return [];
+  let stopCache = lsGet('hkwc.ctbStops.v1', STOP_TTL) || {}, dirty = false;
+  const getStop = async id => {
+    if (stopCache[id]) { const [name, lat, lng] = stopCache[id]; return { id, name, lat, lng }; }
+    const j = await jfetch(`${API.ctb}/stop/${id}`, { timeout: 10000 });
+    const d = j.data; if (!d) return null;
+    stopCache[id] = [d.name_tc || id, +(+d.lat).toFixed(5), +(+d.long).toFixed(5)]; dirty = true;
+    return { id, name: stopCache[id][0], lat: stopCache[id][1], lng: stopCache[id][2] };
+  };
+  const pairs = [];
+  await pool(cands, 4, async ({ route }) => {
+    for (const dir of ['outbound', 'inbound']) {
+      let list = [];
+      try { list = (await jfetch(`${API.ctb}/route-stop/CTB/${route}/${dir}`, { timeout: 10000 })).data || []; } catch (_) { }
+      if (!list.length) continue;
+      const stObjs = (await pool(list, 6, async s => { const o = await getStop(s.stop); return o ? { ...o, seq: +s.seq } : null; })).filter(Boolean).sort((a, b) => a.seq - b.seq);
+      let bestO = null, bestD = null;
+      for (const s of stObjs) { const d1 = hv(from, s); if (d1 <= 400 && (!bestO || d1 < bestO.d)) bestO = { ...s, d: d1 }; }
+      if (!bestO) continue;
+      for (const s of stObjs) { if (s.seq <= bestO.seq) continue; const d2 = hv(to, s); if (d2 <= 450 && (!bestD || d2 < bestD.d)) bestD = { ...s, d: d2 }; }
+      if (bestD) pairs.push({ route, dirKey: dir === 'outbound' ? 'O' : 'I', dest: stObjs[stObjs.length - 1].name, bestO, bestD });
+    }
+  });
+  if (dirty) lsSet('hkwc.ctbStops.v1', stopCache);
+  const now = Date.now();
+  return pool(pairs.slice(0, 6), 4, async p => {
+    let etas = [];
+    try {
+      const arr = ((await jfetch(`${API.ctb}/eta/CTB/${p.bestO.id}/${p.route}`, { timeout: 10000 })).data || []).filter(x => x.route === p.route && x.dir === p.dirKey && x.eta);
+      etas = arr.sort((a, b) => new Date(a.eta) - new Date(b.eta)).slice(0, 3).map(x => Math.max(0, Math.round((new Date(x.eta) - now) / 60000)));
+    } catch (_) { }
+    return { co: 'CTB', route: p.route, dest: p.dest, board: p.bestO.name, bd: Math.round(p.bestO.d), alight: p.bestD.name, ad: Math.round(p.bestD.d), stops: p.bestD.seq - p.bestO.seq, etas };
+  });
+}
+async function findGmbP2P(from, to) {
+  const cands = nearRoutesOf('GMB', from, to).slice(0, 8);
+  if (!cands.length) return [];
+  let stopCache = lsGet('hkwc.gmbStops.v1', STOP_TTL) || {}, dirty = false;
+  const getCoord = async id => {
+    if (stopCache[id]) return stopCache[id];
+    const j = await jfetch(`${API.gmb}/stop/${id}`, { timeout: 10000 });
+    const c = j.data && j.data.coordinates && j.data.coordinates.wgs84;
+    if (!c) return null;
+    stopCache[id] = [+(+c.latitude).toFixed(5), +(+c.longitude).toFixed(5)]; dirty = true;
+    return stopCache[id];
+  };
+  const hits = [];
+  await pool(cands, 3, async ({ route, region }) => {
+    const rg = region || (from.lat < 22.295 ? 'HKI' : 'NT');
+    let routes = [];
+    try { const j = await jfetch(`${API.gmb}/route/${rg}/${encodeURIComponent(route)}`, { timeout: 10000 }); routes = Array.isArray(j.data) ? j.data : ((j.data && j.data.routes) || []); } catch (_) { }
+    for (const r of routes.slice(0, 1)) for (const d of (r.directions || [])) {
+      let rs = [];
+      try { rs = ((await jfetch(`${API.gmb}/route-stop/${r.route_id}/${d.route_seq}`, { timeout: 10000 })).data || {}).route_stops || []; } catch (_) { }
+      if (!rs.length) continue;
+      const stObjs = (await pool(rs, 6, async s => { const ll = await getCoord(s.stop_id); return ll ? { id: s.stop_id, seq: s.stop_seq, name: s.name_tc || String(s.stop_id), lat: ll[0], lng: ll[1] } : null; })).filter(Boolean).sort((a, b) => a.seq - b.seq);
+      let bestO = null, bestD = null;
+      for (const s of stObjs) { const d1 = hv(from, s); if (d1 <= 400 && (!bestO || d1 < bestO.d)) bestO = { ...s, d: d1 }; }
+      if (!bestO) continue;
+      for (const s of stObjs) { if (s.seq <= bestO.seq) continue; const d2 = hv(to, s); if (d2 <= 450 && (!bestD || d2 < bestD.d)) bestD = { ...s, d: d2 }; }
+      if (bestD) hits.push({ route, routeId: r.route_id, routeSeq: d.route_seq, dest: stObjs[stObjs.length - 1].name, bestO, bestD });
+    }
+  });
+  if (dirty) lsSet('hkwc.gmbStops.v1', stopCache);
+  const now = Date.now();
+  return pool(hits.slice(0, 4), 3, async h => {
+    let etas = [];
+    try {
+      let arr = (await jfetch(`${API.gmb}/eta/route-stop/${h.routeId}/${h.routeSeq}/${h.bestO.seq}`, { timeout: 10000 })).data;
+      if (!Array.isArray(arr)) arr = (arr && arr.eta) || [];
+      etas = arr.slice(0, 3).map(x => typeof x.diff === 'number' ? Math.max(0, x.diff) : (x.timestamp ? Math.max(0, Math.round((new Date(x.timestamp) - now) / 60000)) : null)).filter(v => v != null);
+    } catch (_) { }
+    return { co: 'GMB', route: h.route, dest: h.dest, board: h.bestO.name, bd: Math.round(h.bestO.d), alight: h.bestD.name, ad: Math.round(h.bestD.d), stops: h.bestD.seq - h.bestO.seq, etas };
+  });
+}
+async function runP2P(res) {
+  const token = ui.p2p = { status: 'loading', routeRef: res };
+  renderRoute();
+  try {
+    const tasks = [findKmbP2P(res.from, res.to), findNlbP2P(res.from, res.to), findCtbP2P(res.from, res.to), findGmbP2P(res.from, res.to)];
+    const settled = await Promise.allSettled(tasks);
+    if (ui.p2p !== token) return;
+    const all = settled.flatMap(x => x.status === 'fulfilled' ? x.value : []);
+    // 優先排序：有實時班次 > 總行程時間最短（步去上車＋等車＋乘車＋落車步行）
+    all.sort((a, b) => {
+      const ha = a.etas.length ? 0 : 1, hb = b.etas.length ? 0 : 1;
+      if (ha !== hb) return ha - hb;
+      const ta = a.bd / 75 + (a.etas[0] ?? 20) + a.stops * 1.5 + a.ad / 75;
+      const tb = b.bd / 75 + (b.etas[0] ?? 20) + b.stops * 1.5 + b.ad / 75;
+      return ta - tb;
+    });
+    const dedup = [], seen = new Set();
+    for (const x of all) {
+      const k = `${x.co}|${x.route}`;
+      if (!seen.has(k)) { seen.add(k); dedup.push(x); }
+      if (dedup.length >= 4) break;
+    }
+    ui.p2p = { status: 'done', list: dedup, t: Date.now() };
+    if (!dedup.length && !ui.hl) highlightBus(res.from, res.to, areaOf(res.destArea));
+    renderRoute(); renderBus();
+  } catch (_) {
+    if (ui.p2p !== token) return;
+    ui.p2p = { status: 'done', list: [], t: Date.now() };
+    if (!ui.hl) highlightBus(res.from, res.to, areaOf(res.destArea));
+    renderRoute(); renderBus();
+  }
+}
+function p2pHtml() {
+  const p = ui.p2p;
+  if (!p) return '';
+  if (p.status === 'loading') return '<div class="rounded-xl p-3 mt-2 mb-2 bg-neutral-900 border border-neutral-700 text-sm text-amber-400">⏳ 正在搜尋起點 400m → 目的地 450m 直達巴士／小巴及中途站實時到站…</div>';
+  if (!p.list || !p.list.length) {
+    return `<div class="rounded-xl p-2 mt-2 mb-2 text-xs text-neutral-400 bg-neutral-900 border border-neutral-800">ℹ️ 兩點 400m/450m 內暫無直達巴士中途站配對，已回退顯示該區精選救命路線，建議點下方開啟 Google Maps 搭車路線。</div>`;
+  }
+  const upd = new Date(p.t).toLocaleTimeString('zh-HK', { hour12: false });
+  return `<div class="mt-2 mb-2"><div class="flex items-center justify-between mb-2"><div class="text-xs font-extrabold text-amber-400">🚌 點對點直達中途站推薦（更新 ${upd}）</div><button class="btn btn-sm" style="min-height:40px;padding:0 10px" data-act="refreshP2P">🔄 刷新</button></div>
+    ${p.list.map(x => {
+      const co = CO[x.co] || { name: x.co, color: '#888' };
+      const w1 = Math.max(1, Math.round(x.bd / 75)), w2 = Math.max(1, Math.round(x.ad / 75));
+      const etaTxt = x.etas.length ? x.etas.map((m, i) => `<span class="rounded-lg px-2 py-0.5 big ${i === 0 ? 'bg-green-500 text-black' : 'bg-neutral-800'}">${m <= 0 ? '即將' : m + ' 分'}</span>`).join(' ') : '<span class="text-neutral-400">暫無實時班次</span>';
+      return `<div class="rounded-2xl bg-neutral-900 border border-neutral-700 p-3 mb-2 text-sm">
+        <div class="text-neutral-300">🚶 步行約 <b>${w1} 分鐘</b>（${x.bd} 米）到【<b>${esc(x.board)}</b>】</div>
+        <div class="my-1.5 flex flex-wrap items-center gap-1.5">🚌 乘搭 <span class="rounded-lg px-2 py-0.5 text-xs font-extrabold text-black" style="background:${co.color}">${co.name}</span> <b class="text-lg">${esc(x.route)}</b><span class="text-xs text-neutral-400">（往 ${esc(x.dest)}）</span></div>
+        <div class="flex flex-wrap items-center gap-1.5 mb-1.5 text-xs text-neutral-400">實時到站：${etaTxt}</div>
+        <div class="text-neutral-300">🏁 於【<b>${esc(x.alight)}</b>】下車（${x.stops} 站），再步行約 <b>${w2} 分鐘</b>（${x.ad} 米）即達</div>
+      </div>`;
+    }).join('')}</div>`;
+}
+
 async function analyze(from, to) {
-  const my = ui.route = { status: 'loading', from, to }; renderRoute();
+  const my = ui.route = { status: 'loading', from, to }; ui.p2p = null; renderRoute();
   try {
     let line, dist, fallback = false;
     try {
@@ -1760,13 +2032,14 @@ async function analyze(from, to) {
     let el = null; try { el = await elevations(samplePts(line, 24)); } catch (_) { }
     if (ui.route !== my) return;
     const destArea = areaForDest(to);
-    const res = { status: 'done', from, to, line, dist, fallback, hasEl: !!el, destArea: destArea ? destArea.name : null };
+    const res = { status: 'done', from, to, line, dist, fallback, hasEl: !!el, destArea: destArea ? destArea.name : null, longWalk: dist >= 900 };
     if (el) {
       res.rise = el[el.length - 1] - el[0]; res.ascent = 0;
       for (let i = 1; i < el.length; i++) if (el[i] > el[i - 1]) res.ascent += el[i] - el[i - 1];
       res.slope = dist > 0 ? res.rise / dist * 100 : 0;
       res.steep = res.rise >= 25 || (dist >= 100 && res.slope >= 6);
     }
+    res.suggestBus = !!(res.steep || res.longWalk);
     ui.route = res;
     ui.hl = null; ui.noBus = false;
     let switched = false;
@@ -1777,6 +2050,7 @@ async function analyze(from, to) {
     if (res.steep) highlightBus(from, to, destArea);
     if (switched) render();
     drawRoute(true); renderRoute(); renderBus();
+    if (res.suggestBus) runP2P(res);
   } catch (e) { ui.route = { status: 'err', msg: errMsg(e, '路線分析失敗，請重試') }; renderRoute(); }
 }
 function highlightBus(from, to, destArea) {
@@ -1825,7 +2099,7 @@ function drawRoute(fit = true) {
   const m = ui.map, r = ui.route; if (!m) return;
   clearRouteVisuals();
   if (!r || r.status !== 'done') return;
-  const col = !r.hasEl ? '#60a5fa' : r.steep ? '#ef4444' : '#22c55e';
+  const col = r.steep ? '#ef4444' : r.longWalk ? '#f97316' : !r.hasEl ? '#60a5fa' : '#22c55e';
   const coords = r.line.map(p => [p[1], p[0]]);
   if (ui.styleReady && m.getSource('hkwc-route-src')) {
     m.getSource('hkwc-route-src').setData({ type: 'FeatureCollection', features: [{ type: 'Feature', geometry: { type: 'LineString', coordinates: coords }, properties: { color: col } }] });
@@ -1859,22 +2133,38 @@ function routeHtml() {
   if (r.status === 'loading') return '<section class="card mb-3 text-amber-400">⏳ 計算步行路線及海拔…</section>';
   if (r.status === 'err') return `<section class="card mb-3 text-red-400">❌ ${esc(r.msg || '分析失敗')}</section>`;
   const mins = Math.max(1, Math.round(r.dist / 75)), d = Math.round(r.dist);
-  const gm = `https://www.google.com/maps/dir/?api=1&origin=${r.from.lat},${r.from.lng}&destination=${r.to.lat},${r.to.lng}&travelmode=walking&dir_action=navigate`;
+  const gmWalk = `https://www.google.com/maps/dir/?api=1&origin=${r.from.lat},${r.from.lng}&destination=${r.to.lat},${r.to.lng}&travelmode=walking&dir_action=navigate`;
+  const gmTransit = `https://www.google.com/maps/dir/?api=1&origin=${r.from.lat},${r.from.lng}&destination=${r.to.lat},${r.to.lng}&travelmode=transit`;
   const cs = coverShare(r);
   const csTxt = cs == null ? '<div class="text-xs text-neutral-500 mt-1">開啟 🌂／❄️ 圖層可顯示沿途有蓋／冷氣通道比例</div>' : `<div class="text-sm text-green-300 mt-1">🌂❄️ 沿途約 ${cs}% 路段靠近有蓋天橋／冷氣通道</div>`;
+  const fallbackPin = (!ui.p2p || (ui.p2p.status === 'done' && !ui.p2p.list.length)) && ui.hl
+    ? `<div class="mt-2 mb-2 rounded-xl p-2 text-sm font-bold rescue-banner">🚌 該區精選救命路線（${esc(ui.hl.area)}）— 已置頂並自動刷新實時到站</div><div id="pinBus">${pinHtml()}</div>` : '';
   let head;
-  if (!r.hasEl) head = `<div class="font-extrabold text-blue-400">ℹ️ 未能取得海拔資料</div><div class="text-sm text-neutral-300">步行約 ${d} 米（${mins} 分鐘），無法判斷斜度，請自行留意。</div>${csTxt}`;
-  else if (r.steep) head = `<div class="font-extrabold text-red-400 text-lg">⛰️ 斜路警告</div><div class="big text-2xl">預計上斜爬升 ${Math.round(r.rise)} 米（建議搭車駁腳）</div>
-    <div class="text-sm text-neutral-300 mt-1">步行 ${d} 米（約 ${mins} 分鐘）· 平均坡度 ${r.slope.toFixed(1)}% · 沿途累計上升約 ${Math.round(r.ascent)} 米</div>
-    ${ui.hl ? `<div class="mt-2 mb-2 rounded-xl p-2 text-sm font-bold rescue-banner">🚌 救命巴士／小巴（${esc(ui.hl.area)}）— 已置頂並自動刷新實時到站</div><div id="pinBus">${pinHtml()}</div>` : (ui.noBus ? '<div class="mt-2 text-sm text-neutral-400">起點 8 公里內沒有內置駁腳路線，可用「新增站點」自行收藏。</div>' : '')}`;
-  else head = `<div class="font-extrabold text-green-400 text-lg">🟢 平路／輕鬆步行</div><div class="big text-2xl">${d} 米 · 約 ${mins} 分鐘</div>
-    <div class="text-sm text-neutral-300 mt-1">海拔${r.rise >= 0 ? '升幅' : '落差'} ${Math.abs(Math.round(r.rise))} 米 · 平均坡度 ${r.slope.toFixed(1)}%</div>${csTxt}`;
+  if (r.steep) {
+    head = `<div class="font-extrabold text-red-400 text-lg">⛰️ 斜路警告${r.longWalk ? ' · 長途負重' : ''}</div>
+      <div class="big text-2xl">預計上斜爬升 ${Math.round(r.rise)} 米（建議搭車駁腳）</div>
+      <div class="text-sm text-neutral-300 mt-1">步行 ${d} 米（約 ${mins} 分鐘）· 平均坡度 ${r.slope.toFixed(1)}% · 沿途累計上升約 ${Math.round(r.ascent)} 米</div>
+      ${p2pHtml()}${fallbackPin}`;
+  } else if (r.longWalk) {
+    head = `<div class="font-extrabold text-lg" style="color:#f97316">🚌 長途負重建議搭車駁腳（步行 ${mins} 分鐘）</div>
+      <div class="big text-2xl">${(d / 1000).toFixed(2)} 公里 · 步行約 ${mins} 分鐘</div>
+      <div class="text-sm text-neutral-300 mt-1">${r.hasEl ? `屬平路（海拔${r.rise >= 0 ? '升幅' : '落差'} ${Math.abs(Math.round(r.rise))} 米），但距離 ≥ 900 米負重步距長` : '距離 ≥ 900 米，負重步行耗時較長'}</div>
+      ${p2pHtml()}${fallbackPin}`;
+  } else if (!r.hasEl) {
+    head = `<div class="font-extrabold text-blue-400">ℹ️ 未能取得海拔資料</div><div class="text-sm text-neutral-300">步行約 ${d} 米（${mins} 分鐘），無法判斷斜度，請自行留意。</div>${csTxt}`;
+  } else {
+    head = `<div class="font-extrabold text-green-400 text-lg">🟢 平路／輕鬆步行</div><div class="big text-2xl">${d} 米 · 約 ${mins} 分鐘</div>
+      <div class="text-sm text-neutral-300 mt-1">海拔${r.rise >= 0 ? '升幅' : '落差'} ${Math.abs(Math.round(r.rise))} 米 · 平均坡度 ${r.slope.toFixed(1)}%</div>${csTxt}`;
+  }
   const gpsWarn = r.from && r.from.isEstimate ? `<div class="rounded-xl p-2 mb-2 text-xs font-bold border border-amber-500/70" style="background:rgba(245,158,11,.15);color:#fbbf24">⚠️ 尚未開啟 GPS，目前以戰區中心估算距離，建議先按地圖右側 📍 定位</div>` : '';
-  return `<section class="card mb-3" style="border:2px solid ${!r.hasEl ? '#3b82f6' : r.steep ? '#ef4444' : '#22c55e'}">
+  const borderCol = r.steep ? '#ef4444' : r.longWalk ? '#f97316' : !r.hasEl ? '#3b82f6' : '#22c55e';
+  return `<section class="card mb-3" style="border:2px solid ${borderCol}">
     ${gpsWarn}
     <div class="text-xs text-neutral-400 mb-1">${esc(r.from.name || '起點')} → ${esc(r.to.name || '目的地')}${r.destArea ? `（所屬戰區：${esc(r.destArea)}）` : ''}${r.fallback ? '（路由服務暫不可用，顯示直線估算）' : ''}</div>
     ${head}
-    <div class="grid grid-cols-1 gap-2 mt-3"><a class="btn btn-primary" href="${gm}" target="_blank" rel="noopener">🧭 Google Maps 語音步行導航</a>
+    <div class="grid grid-cols-1 gap-2 mt-3">
+      ${r.suggestBus ? `<a class="btn btn-warn" href="${gmTransit}" target="_blank" rel="noopener">🗺️ 開啟 Google Maps 搭車路線（公共交通）</a>` : ''}
+      <a class="btn btn-primary" href="${gmWalk}" target="_blank" rel="noopener">🧭 Google Maps 語音步行導航</a>
       ${ui.pos ? '<button class="btn" data-act="routeFromGps">📍 以我現時位置為起點重新分析</button>' : ''}
       <button class="btn btn-ghost" data-act="routeClear">✕ 清除路線</button></div></section>`;
 }
@@ -1887,11 +2177,13 @@ function updateMapInfo() {
   const r = ui.route;
   if (!r) { el.innerHTML = ''; return; }
   const box = (bg, txt) => `<div class="rounded-xl px-3 py-2 text-sm font-bold" style="background:${bg};color:#fff">${txt}</div>`;
+  const mins = r.dist ? Math.max(1, Math.round(r.dist / 75)) : 0;
   if (r.status === 'loading') el.innerHTML = box('rgba(0,0,0,.85)', '⏳ 分析路線…');
   else if (r.status === 'err') el.innerHTML = box('#7f1d1d', '❌ ' + esc(r.msg || '失敗'));
+  else if (r.steep) el.innerHTML = box('#991b1b', `⛰️ 預計上斜爬升 ${Math.round(r.rise)} 米，建議搭車 <button class="underline" data-act="mapBus">🚌 睇中途站ETA</button>`);
+  else if (r.longWalk) el.innerHTML = box('#c2410c', `🚌 長途負重（步行 ${mins} 分鐘），建議搭車 <button class="underline" data-act="mapBus">🚌 睇中途站ETA</button>`);
   else if (!r.hasEl) el.innerHTML = box('#1e3a8a', `步行約 ${Math.round(r.dist)} 米（無海拔資料）`);
-  else if (r.steep) el.innerHTML = box('#991b1b', `⛰️ 預計上斜爬升 ${Math.round(r.rise)} 米，建議搭車 <button class="underline" data-act="mapBus">🚌 睇ETA</button>`);
-  else el.innerHTML = box('#166534', `🟢 平路 · 步行 ${Math.round(r.dist)} 米 · 約 ${Math.max(1, Math.round(r.dist / 75))} 分鐘`);
+  else el.innerHTML = box('#166534', `🟢 平路 · 步行 ${Math.round(r.dist)} 米 · 約 ${mins} 分鐘`);
 }
 function posOrCenter(destArea) {
   if (ui.pos) return ui.pos;
