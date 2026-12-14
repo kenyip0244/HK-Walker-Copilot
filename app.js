@@ -22,8 +22,9 @@ const defaults = () => ({
   platforms: ['foodpanda', 'KeeTa'],
   bus: { favs: [], cache: {}, cacheV: 4 },
   pick: { platform: 'foodpanda', district: DEFAULT_DISTRICTS[0], baseMap: 'dark', layers: { cool: false, cover: true, lift: false, steps: false } },
-  session: null, // {start, platform, district, income, orders, fare}
+  session: null, // {id, start, platform, district, income, orders, fare}
   history: [],
+  ledger: [], // [{id, type:'income'|'expense', amount, category, title, note, ts, timeStr, lat, lng, zone, platform, shiftId}]
   cod: { total: 0, platform: 'foodpanda', limits: { foodpanda: 600, KeeTa: 600 }, log: [] },
   shifts: [],
   alarmDefaults: { leaveMin: 30, bookRemind: 5 },
@@ -31,7 +32,7 @@ const defaults = () => ({
 });
 
 let S = load();
-const ui = { eta: {}, picker: null, owed: '', paid: '', field: 'owed', modal: false, navDistrict: null, showPast: false };
+const ui = { eta: {}, picker: null, owed: '', paid: '', field: 'owed', modal: false, navDistrict: null, showPast: false, earnMode: 'income', expCat: '九巴 / 龍運', txModal: null, txEdit: false, txDelConfirm: false };
 
 function load() {
   try {
@@ -50,6 +51,9 @@ function merge(base, extra) {
 }
 function sanitize(s) {
   if (!['dark', 'light', 'system'].includes(s.theme)) s.theme = 'dark';
+  if (!Array.isArray(s.history)) s.history = [];
+  if (!Array.isArray(s.ledger)) s.ledger = [];
+  if (s.session && !s.session.id) s.session.id = uid();
   if (!Array.isArray(s.platforms) || !s.platforms.length) s.platforms = ['foodpanda', 'KeeTa'];
   if (!s.bus || typeof s.bus !== 'object') s.bus = { favs: [], cache: {}, cacheV: 4 };
   if (!Array.isArray(s.bus.favs)) s.bus.favs = [];
@@ -644,6 +648,98 @@ function viewNav() {
 }
 
 /* ================= 時薪記帳 ================= */
+const EXP_CATS = [
+  { id: '九巴 / 龍運', icon: '🚌' },
+  { id: '港鐵', icon: '🚇' },
+  { id: '專線小巴', icon: '🚐' },
+  { id: 'LocoBike', icon: '🚲' },
+  { id: '裝備 / 系統扣數', icon: '🎒' },
+  { id: '其他', icon: '📝' }
+];
+const EXP_PRESETS = [
+  { amt: 3.0, label: '-$3.0 LocoBike', cat: 'LocoBike', title: 'LocoBike 單程' },
+  { amt: 4.9, label: '-$4.9 港鐵', cat: '港鐵', title: '港鐵短途駁腳' },
+  { amt: 5.4, label: '-$5.4 九巴', cat: '九巴 / 龍運', title: '九巴駁腳' },
+  { amt: 20.0, label: '-$20.0 LocoBike 日票', cat: 'LocoBike', title: 'LocoBike 日票' }
+];
+const CAT_ICON = cat => {
+  if (cat === '外賣入單') return '💰';
+  const f = EXP_CATS.find(c => c.id === cat);
+  return f ? f.icon : '💸';
+};
+function fmtDateTime(ts) {
+  const d = new Date(ts);
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+function zoneLabel(dist) {
+  const a = areaOf(dist);
+  return a && a.fp ? `${a.name} (${a.fp})` : (dist || '未指定區域');
+}
+function applyTxDelta(shiftId, dInc, dOrd, dFare) {
+  if (!shiftId) return;
+  if (S.session && S.session.id === shiftId) {
+    S.session.income = Math.max(0, r2(S.session.income + dInc));
+    S.session.orders = Math.max(0, S.session.orders + dOrd);
+    S.session.fare = Math.max(0, r2(S.session.fare + dFare));
+  } else {
+    const h = S.history.find(x => x.id === shiftId);
+    if (h) {
+      h.income = Math.max(0, r2(h.income + dInc));
+      h.orders = Math.max(0, h.orders + dOrd);
+      h.fare = Math.max(0, r2(h.fare + dFare));
+    }
+  }
+}
+function ledgerSummaryHtml() {
+  if (S.session) return '';
+  if (!S.ledger.length) return '';
+  const today = todayStr();
+  const todayItems = S.ledger.filter(x => (x.timeStr || '').startsWith(today));
+  const src = todayItems.length ? todayItems : S.ledger;
+  const lbl = todayItems.length ? '今日即時收支淨額結算' : '累計收支淨額結算';
+  const gross = r2(src.filter(x => x.type === 'income').reduce((a, x) => a + x.amount, 0));
+  const exp = r2(src.filter(x => x.type === 'expense').reduce((a, x) => a + x.amount, 0));
+  const net = r2(gross - exp);
+  return `<section class="card mb-3">
+    <div class="lbl mb-2">🧮 ${lbl}</div>
+    <div class="grid grid-cols-3 gap-2 text-center">
+      <div class="rounded-xl bg-neutral-900 p-2 border border-neutral-800"><div class="lbl">總單費</div><div class="big text-lg text-green-400">+${money(gross)}</div></div>
+      <div class="rounded-xl bg-neutral-900 p-2 border border-neutral-800"><div class="lbl">總扣數</div><div class="big text-lg text-red-400">-${money(exp)}</div></div>
+      <div class="rounded-xl bg-neutral-900 p-2 border border-neutral-800"><div class="lbl">實收淨額</div><div class="big text-lg ${net < 0 ? 'text-red-400' : 'text-green-400'}">${money(net)}</div></div>
+    </div>
+  </section>`;
+}
+function quickEntryPanelHtml() {
+  const isExp = ui.earnMode === 'expense';
+  return `<section class="card mb-3" style="border-color:${isExp ? '#ef4444' : '#22c55e'}">
+    <div class="grid grid-cols-2 gap-2 mb-3">
+      <button class="btn ${!isExp ? 'btn-primary' : ''}" data-act="setEarnMode" data-v="income">➕ 入單（收入）</button>
+      <button class="btn ${isExp ? 'btn-danger' : ''}" data-act="setEarnMode" data-v="expense">➖ 扣數／加一程</button>
+    </div>
+    ${!isExp ? `
+      <div class="lbl mb-1">入單金額（HK$）</div>
+      <div class="flex gap-2 mb-2"><input id="orderAmt" class="inp" type="number" inputmode="decimal" step="0.1" placeholder="例如 32.5">
+        <button class="btn btn-primary shrink-0" data-act="addOrder">＋ 加入入單</button></div>
+      <div class="grid grid-cols-2 gap-2">
+        <input id="orderTitle" class="inp text-sm" placeholder="選填：路線／餐廳（如 葵芳→曉葵樓）">
+        <input id="orderNote" class="inp text-sm" placeholder="選填：備註（如 孖單／貼士）">
+      </div>
+    ` : `
+      <div class="lbl mb-1">常用車費快捷鍵</div>
+      <div class="grid grid-cols-2 gap-2 mb-3">${EXP_PRESETS.map((p, i) => `<button class="btn btn-sm text-red-400" data-act="expPreset" data-i="${i}">${esc(p.label)}</button>`).join('')}</div>
+      <div class="lbl mb-1">類別</div>
+      <div class="flex flex-wrap gap-1.5 mb-3">${EXP_CATS.map(c => `<button class="chip text-xs ${ui.expCat === c.id ? 'on' : ''}" style="min-height:44px;padding:0 10px" data-act="pickExpCat" data-v="${esc(c.id)}">${c.icon} ${esc(c.id)}</button>`).join('')}</div>
+      <div class="lbl mb-1">扣數金額（HK$）</div>
+      <input id="expAmt" class="inp mb-2" type="number" inputmode="decimal" step="0.1" placeholder="輸入自訂金額，例如 5.4">
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 mb-3">
+        <input id="expTitle" class="inp text-sm" placeholder="選填標題／路線（如 葵芳 → 葵涌邨曉葵樓）">
+        <input id="expNote" class="inp text-sm" placeholder="選填備註（如 Registration Fee）">
+      </div>
+      <button class="btn btn-danger w-full text-lg" data-act="addExpense">➖ 加入扣數</button>
+    `}
+    <div class="text-xs text-neutral-500 mt-2">自動寫入精準時間（YYYY-MM-DD HH:mm）、當前 GPS 座標及戰區（${esc(zoneLabel(S.session ? S.session.district : S.pick.district))}）。</div>
+  </section>`;
+}
 function viewEarn() {
   const s = S.session;
   let h = '';
@@ -656,37 +752,66 @@ function viewEarn() {
         <button class="chip" data-act="addDistrict">＋自訂</button></div>
       <button class="btn btn-primary w-full text-xl" style="min-height:64px" data-act="startShift">▶ 開始開工</button>
     </section>`;
+    h += ledgerSummaryHtml() + quickEntryPanelHtml();
   } else {
     h += `<section class="card mb-3" style="border-color:${PCOLOR[s.platform]}">
       <div class="flex justify-between items-center"><div>${pdot(s.platform)} <b>${esc(s.platform)}</b> · ${esc(s.district)}</div><div class="lbl">開工 ${new Date(s.start).toLocaleTimeString('zh-HK', { hour: '2-digit', minute: '2-digit' })}</div></div>
-      <div class="big text-center text-5xl my-3 text-green-400" id="liveTime">00:00:00</div>
-      <div class="text-center lbl">當前動態實質淨時薪</div>
+      <div class="big text-center text-5xl my-2 text-green-400" id="liveTime">00:00:00</div>
+      <div class="text-center lbl">扣除交通／雜項後 真實淨時薪</div>
       <div class="big text-center text-4xl" id="liveNet">--</div>
       <div class="grid grid-cols-3 gap-2 mt-3 text-center">
-        <div><div class="lbl">淨收入</div><div class="big" id="liveGross">--</div></div>
+        <div class="rounded-xl bg-neutral-900 p-2 border border-neutral-800"><div class="lbl">總單費</div><div class="big text-green-400" id="liveIncome">+${money(s.income)}</div></div>
+        <div class="rounded-xl bg-neutral-900 p-2 border border-neutral-800"><div class="lbl">− 總扣數</div><div class="big text-red-400" id="liveFare">-${money(s.fare)}</div></div>
+        <div class="rounded-xl bg-neutral-900 p-2 border border-neutral-800"><div class="lbl">＝ 實收淨額</div><div class="big" id="liveGross">${money(s.income - s.fare)}</div></div>
+      </div>
+      <div class="grid grid-cols-3 gap-2 mt-2 text-center">
+        <div><div class="lbl">完成單數</div><div class="big" id="liveOrders">${s.orders}</div></div>
         <div><div class="lbl">單/小時</div><div class="big" id="liveOrdHr">--</div></div>
         <div><div class="lbl">平均每單淨賺</div><div class="big" id="livePer">--</div></div>
       </div>
-    </section>
-    <section class="card mb-3">
-      <div class="lbl mb-2">快速記一單（該單收入 HK$）</div>
-      <div class="flex gap-2"><input id="orderAmt" class="inp" type="number" inputmode="decimal" placeholder="例如 32">
-        <button class="btn btn-primary shrink-0" data-act="addOrder">＋1 單</button></div>
-      <div class="grid grid-cols-3 gap-2 mt-3">
-        <div><div class="lbl mb-1">總收入 HK$</div><input class="inp" type="number" inputmode="decimal" data-field="income" value="${s.income || ''}" placeholder="0"></div>
-        <div><div class="lbl mb-1">完成單數</div><input class="inp" type="number" inputmode="numeric" data-field="orders" value="${s.orders || ''}" placeholder="0"></div>
-        <div><div class="lbl mb-1">車費 HK$</div><input class="inp" type="number" inputmode="decimal" data-field="fare" value="${s.fare || ''}" placeholder="0"></div>
-      </div>
-      <div class="lbl mt-3 mb-1">八達通扣數 快速加車費</div>
-      <div class="grid grid-cols-4 gap-2">${[3, 5, 8, 12].map(v => `<button class="btn btn-sm" data-act="addFare" data-v="${v}">+$${v}</button>`).join('')}</div>
+    </section>`;
+    h += quickEntryPanelHtml();
+    h += `<section class="card mb-3">
+      <details><summary class="btn btn-sm w-full">✏️ 手動微調本更總數</summary>
+        <div class="grid grid-cols-3 gap-2 mt-3">
+          <div><div class="lbl mb-1">總單費 HK$</div><input class="inp" type="number" inputmode="decimal" data-field="income" value="${s.income || ''}" placeholder="0"></div>
+          <div><div class="lbl mb-1">完成單數</div><input class="inp" type="number" inputmode="numeric" data-field="orders" value="${s.orders || ''}" placeholder="0"></div>
+          <div><div class="lbl mb-1">總扣數 HK$</div><input class="inp" type="number" inputmode="decimal" data-field="fare" value="${s.fare || ''}" placeholder="0"></div>
+        </div>
+      </details>
       <div class="grid grid-cols-2 gap-2 mt-3">
         <button class="btn btn-sm" data-act="undoOrder">－1 單</button>
         <button class="btn btn-danger" data-act="endShift">⏹ 結束收工</button>
       </div>
     </section>`;
   }
-  h += statsHtml() + historyHtml();
+  h += ledgerListHtml() + statsHtml() + historyHtml();
   return h;
+}
+function ledgerListHtml() {
+  if (!S.ledger.length) return '';
+  const items = S.ledger.slice().sort((a, b) => b.ts - a.ts).slice(0, 30);
+  const today = todayStr();
+  return `<h2 class="font-extrabold mt-4 mb-2">🧾 過往收支紀錄（點擊檢視／編輯詳情）</h2>
+    <div class="grid gap-2 mb-3">${items.map(tx => {
+      const isInc = tx.type === 'income';
+      const ts = tx.timeStr || fmtDateTime(tx.ts);
+      const shortTime = ts.startsWith(today) ? ts.slice(11) : ts.slice(5);
+      const title = tx.title || tx.category || (isInc ? '外賣入單' : '交通／雜項扣數');
+      return `<button class="card w-full text-left flex items-center justify-between gap-2" style="min-height:58px;border-left:4px solid ${isInc ? '#22c55e' : '#ef4444'}" data-act="openTx" data-id="${esc(tx.id)}">
+        <div class="flex items-center gap-2.5 min-w-0">
+          <div class="text-xl shrink-0">${CAT_ICON(tx.category)}</div>
+          <div class="min-w-0">
+            <div class="font-bold text-sm truncate">${esc(title)}</div>
+            <div class="text-xs text-neutral-400 truncate">${esc(shortTime)} · ${esc(tx.category)}${tx.note ? ' · ' + esc(tx.note) : ''}</div>
+          </div>
+        </div>
+        <div class="shrink-0 text-right flex items-center gap-1.5">
+          <div class="big text-lg ${isInc ? 'text-green-400' : 'text-red-400'}">${isInc ? '+' : '-'}${money(tx.amount)}</div>
+          <span class="text-neutral-500 text-lg">›</span>
+        </div>
+      </button>`;
+    }).join('')}</div>`;
 }
 function groupStats(keyFn) {
   const m = {};
@@ -730,8 +855,14 @@ function updateLive() {
   set('liveTime', fmtDur(ms)); set('liveTime2', fmtDur(ms));
   const netTxt = ms < 60000 ? '--' : money(c.netHr) + '/h';
   set('liveNet', netTxt); set('liveNet2', netTxt);
-  set('liveGross', money(c.net)); set('liveOrdHr', ms < 60000 ? '--' : r2(c.ordHr)); set('livePer', s.orders ? money(c.perOrder) : '--');
+  set('liveIncome', '+' + money(s.income));
+  set('liveFare', '-' + money(s.fare));
+  set('liveGross', money(c.net));
+  set('liveOrders', s.orders);
+  set('liveOrdHr', ms < 60000 ? '--' : r2(c.ordHr));
+  set('livePer', s.orders ? money(c.perOrder) : '--');
   const el = document.getElementById('liveNet'); if (el) el.className = 'big text-center text-4xl ' + (c.netHr < 0 ? 'text-red-400' : '');
+  const gEl = document.getElementById('liveGross'); if (gEl) gEl.className = 'big ' + (c.net < 0 ? 'text-red-400' : 'text-green-400');
 }
 
 /* ================= COD 找續 ================= */
@@ -957,9 +1088,71 @@ function checkAlarms() {
   if (changed) save();
 }
 
+function shiftLabelOf(shiftId) {
+  if (!shiftId) return '非更份紀錄';
+  if (S.session && S.session.id === shiftId) return `當前更份（${S.session.platform} · ${S.session.district}）`;
+  const h = S.history.find(x => x.id === shiftId);
+  if (h) return `${new Date(h.start).toLocaleDateString('zh-HK')} 更份（${h.platform} · ${h.district}）`;
+  return '已刪除更份';
+}
+function renderTxModal(tx) {
+  const isInc = tx.type === 'income';
+  const allCats = ['外賣入單', ...EXP_CATS.map(c => c.id)];
+  const gpsTxt = (tx.lat != null && tx.lng != null)
+    ? `<a class="underline text-blue-400" href="https://www.google.com/maps/search/?api=1&query=${tx.lat},${tx.lng}" target="_blank" rel="noopener">${tx.lat.toFixed(5)}, ${tx.lng.toFixed(5)} ↗</a>`
+    : '<span class="text-neutral-500">未有 GPS 座標</span>';
+  return `<div class="fixed inset-0 z-50 flex items-end justify-center">
+    <div class="fixed inset-0 z-40 bg-black/80" data-act="closeModal" aria-label="關閉詳情遮罩"></div>
+    <div class="modal-sheet relative z-50 w-full max-w-xl bg-neutral-900 border-t border-neutral-700 rounded-t-3xl p-4 max-h-[88vh] overflow-y-auto">
+      <div class="flex justify-between items-center mb-3">
+        <b class="text-lg">${CAT_ICON(tx.category)} ${ui.txEdit ? '編輯收支紀錄' : '紀錄詳細資料'}</b>
+        <button class="btn btn-sm" data-act="closeModal">✕ 關閉</button>
+      </div>
+      ${!ui.txEdit ? `
+        <div class="card mb-3 text-center" style="border-color:${isInc ? '#22c55e' : '#ef4444'}">
+          <div class="inline-block rounded-full px-3 py-1 text-xs font-extrabold mb-2" style="background:${isInc ? 'rgba(34,197,94,.2)' : 'rgba(239,68,68,.2)'};color:${isInc ? '#4ade80' : '#f87171'}">${isInc ? '💰 收入（入單）' : '💸 扣數（交通／雜項支出）'}</div>
+          <div class="big text-4xl ${isInc ? 'text-green-400' : 'text-red-400'}">${isInc ? '+' : '-'}${money(tx.amount)}</div>
+          <div class="text-sm text-neutral-300 mt-1">${CAT_ICON(tx.category)} ${esc(tx.category)} · ${esc(tx.platform || 'foodpanda')}</div>
+        </div>
+        <div class="card mb-3 grid gap-2.5 text-sm">
+          <div class="flex justify-between gap-2"><span class="lbl shrink-0">日期與時間</span><span class="big text-right">${esc(tx.timeStr || fmtDateTime(tx.ts))}</span></div>
+          <div class="flex justify-between gap-2"><span class="lbl shrink-0">所屬更份</span><span class="text-right">${esc(shiftLabelOf(tx.shiftId))}</span></div>
+          <div class="flex justify-between gap-2"><span class="lbl shrink-0">路線／地點</span><span class="font-bold text-right">${esc(tx.title || '—')}</span></div>
+          <div class="flex justify-between gap-2"><span class="lbl shrink-0">所屬區域</span><span class="text-right">${esc(tx.zone || '—')}</span></div>
+          <div class="flex justify-between gap-2"><span class="lbl shrink-0">GPS 座標</span><span class="big text-right">${gpsTxt}</span></div>
+          <div class="pt-2 border-t border-neutral-800"><div class="lbl mb-1">備註內容</div><div class="text-neutral-200 whitespace-pre-wrap">${esc(tx.note || '（無備註）')}</div></div>
+        </div>
+        <div class="grid grid-cols-2 gap-2">
+          <button class="btn btn-primary" data-act="editTx">✏️ 編輯此紀錄</button>
+          <button class="btn btn-danger" data-act="delTx">${ui.txDelConfirm ? '⚠️ 再按一次確定刪除' : '🗑 刪除此紀錄'}</button>
+        </div>
+      ` : `
+        <div class="grid gap-3 mb-4">
+          <div class="grid grid-cols-2 gap-2">
+            <div><div class="lbl mb-1">交易類型</div><select id="edTxType" class="inp text-base"><option value="income" ${isInc ? 'selected' : ''}>💰 收入（入單）</option><option value="expense" ${!isInc ? 'selected' : ''}>💸 扣數（支出）</option></select></div>
+            <div><div class="lbl mb-1">金額（HK$）</div><input id="edTxAmt" class="inp" type="number" inputmode="decimal" step="0.1" value="${tx.amount}"></div>
+          </div>
+          <div><div class="lbl mb-1">類別</div><select id="edTxCat" class="inp text-base">${allCats.map(c => `<option value="${esc(c)}" ${tx.category === c ? 'selected' : ''}>${CAT_ICON(c)} ${esc(c)}</option>`).join('')}</select></div>
+          <div><div class="lbl mb-1">標題／路線</div><input id="edTxTitle" class="inp text-base" value="${esc(tx.title || '')}" placeholder="例如 葵芳 → 葵涌邨曉葵樓"></div>
+          <div><div class="lbl mb-1">所屬區域（Zone）</div><input id="edTxZone" class="inp text-base" value="${esc(tx.zone || '')}" placeholder="例如 葵涌 (Kwai chung walker)"></div>
+          <div><div class="lbl mb-1">備註內容</div><textarea id="edTxNote" class="inp text-base py-2" rows="3" placeholder="輸入備註">${esc(tx.note || '')}</textarea></div>
+        </div>
+        <div class="grid grid-cols-2 gap-2">
+          <button class="btn btn-primary" data-act="saveTx">💾 儲存修改</button>
+          <button class="btn" data-act="cancelEditTx">取消</button>
+        </div>
+      `}
+    </div></div>`;
+}
+
 /* ================= Modal (settings) ================= */
 function renderModal() {
   const m = $('#modal');
+  if (ui.txModal) {
+    const tx = S.ledger.find(x => x.id === ui.txModal);
+    if (tx) { m.innerHTML = renderTxModal(tx); return; }
+    ui.txModal = null; ui.txEdit = false; ui.txDelConfirm = false;
+  }
   if (!ui.modal) { m.innerHTML = ''; return; }
   m.innerHTML = `<div class="fixed inset-0 z-50 flex items-end justify-center">
     <div class="fixed inset-0 z-40 bg-black/80" data-act="closeModal" aria-label="關閉設定遮罩"></div>
@@ -1008,8 +1201,8 @@ const A = {
     if (ui.modal) renderModal();
     toast(S.theme === 'light' ? '☀️ 已切換至淺色模式' : '🌙 已切換至暗黑模式');
   },
-  openSettings: () => { ui.modal = true; ui.confirmReset = false; renderModal(); },
-  closeModal: () => { ui.modal = false; ui.addingDist = false; ui.addingPlat = false; ui.confirmReset = false; renderModal(); },
+  openSettings: () => { ui.txModal = null; ui.txEdit = false; ui.txDelConfirm = false; ui.modal = true; ui.confirmReset = false; renderModal(); },
+  closeModal: () => { ui.modal = false; ui.txModal = null; ui.txEdit = false; ui.txDelConfirm = false; ui.addingDist = false; ui.addingPlat = false; ui.confirmReset = false; renderModal(); },
   pickPlatform: el => { S.pick.platform = el.dataset.v; save(); keepScrollRender(); },
   pickDistrict: el => { S.pick.district = el.dataset.v; save(); render(); },
   navDistrict: el => { S.pick.navArea = el.dataset.v; save(); render(); },
@@ -1046,20 +1239,88 @@ const A = {
     save(); render(); toast('已移除地區：' + name);
   },
   startShift: () => {
-    S.session = { start: Date.now(), platform: S.pick.platform, district: S.pick.district, income: 0, orders: 0, fare: 0 };
+    S.session = { id: uid(), start: Date.now(), platform: S.pick.platform, district: S.pick.district, income: 0, orders: 0, fare: 0 };
     save(); render();
   },
-  addOrder: () => {
-    const v = parseFloat($('#orderAmt').value);
-    if (isNaN(v) || v < 0) return toast('請輸入該單收入');
-    S.session.income = r2(S.session.income + v); S.session.orders++; save(); render();
+  setEarnMode: el => { ui.earnMode = el.dataset.v === 'expense' ? 'expense' : 'income'; keepScrollRender(); },
+  pickExpCat: el => { ui.expCat = el.dataset.v; keepScrollRender(); },
+  expPreset: el => {
+    const p = EXP_PRESETS[+el.dataset.i]; if (!p) return;
+    ui.expCat = p.cat;
+    keepScrollRender();
+    const a = $('#expAmt'), t = $('#expTitle');
+    if (a) a.value = p.amt;
+    if (t && !t.value.trim()) t.value = p.title;
   },
-  undoOrder: () => { if (S.session.orders > 0) { S.session.orders--; save(); render(); } },
-  addFare: el => { S.session.fare = r2(S.session.fare + +el.dataset.v); save(); render(); },
+  addOrder: () => {
+    const v = parseFloat(($('#orderAmt') || {}).value);
+    if (isNaN(v) || v <= 0) return toast('請輸入該單收入金額');
+    const now = Date.now(), s = S.session;
+    const dist = s ? s.district : S.pick.district;
+    const rec = {
+      id: uid(), type: 'income', amount: r2(v), category: '外賣入單',
+      title: (($('#orderTitle') || {}).value || '').trim(),
+      note: (($('#orderNote') || {}).value || '').trim(),
+      ts: now, timeStr: fmtDateTime(now),
+      lat: ui.pos ? +ui.pos.lat.toFixed(5) : null, lng: ui.pos ? +ui.pos.lng.toFixed(5) : null,
+      zone: zoneLabel(dist), platform: s ? s.platform : S.pick.platform, shiftId: s ? s.id : null
+    };
+    S.ledger.push(rec);
+    if (s) { s.income = r2(s.income + rec.amount); s.orders++; }
+    save(); render(); toast(`💰 已入單 +${money(rec.amount)}`);
+    if (rec.lat == null) trySilentGps().then(p => { if (p) { rec.lat = +p.lat.toFixed(5); rec.lng = +p.lng.toFixed(5); save(); } });
+  },
+  addExpense: () => {
+    const v = parseFloat(($('#expAmt') || {}).value);
+    if (isNaN(v) || v <= 0) return toast('請輸入扣數金額');
+    const now = Date.now(), s = S.session;
+    const dist = s ? s.district : S.pick.district;
+    const rec = {
+      id: uid(), type: 'expense', amount: r2(v), category: ui.expCat || '其他',
+      title: (($('#expTitle') || {}).value || '').trim(),
+      note: (($('#expNote') || {}).value || '').trim(),
+      ts: now, timeStr: fmtDateTime(now),
+      lat: ui.pos ? +ui.pos.lat.toFixed(5) : null, lng: ui.pos ? +ui.pos.lng.toFixed(5) : null,
+      zone: zoneLabel(dist), platform: s ? s.platform : S.pick.platform, shiftId: s ? s.id : null
+    };
+    S.ledger.push(rec);
+    if (s) { s.fare = r2(s.fare + rec.amount); }
+    save(); render(); toast(`💸 已扣數 -${money(rec.amount)}（${rec.category}）`);
+    if (rec.lat == null) trySilentGps().then(p => { if (p) { rec.lat = +p.lat.toFixed(5); rec.lng = +p.lng.toFixed(5); save(); } });
+  },
+  openTx: el => { ui.modal = false; ui.txModal = el.dataset.id; ui.txEdit = false; ui.txDelConfirm = false; renderModal(); },
+  editTx: () => { ui.txEdit = true; ui.txDelConfirm = false; renderModal(); },
+  cancelEditTx: () => { ui.txEdit = false; renderModal(); },
+  saveTx: () => {
+    const tx = S.ledger.find(x => x.id === ui.txModal); if (!tx) return;
+    const newType = ($('#edTxType') || {}).value === 'expense' ? 'expense' : 'income';
+    const newAmt = parseFloat(($('#edTxAmt') || {}).value);
+    if (isNaN(newAmt) || newAmt <= 0) return toast('請輸入正確金額');
+    const oldInc = tx.type === 'income' ? tx.amount : 0, oldOrd = tx.type === 'income' ? 1 : 0, oldFare = tx.type === 'expense' ? tx.amount : 0;
+    const newInc = newType === 'income' ? r2(newAmt) : 0, newOrd = newType === 'income' ? 1 : 0, newFare = newType === 'expense' ? r2(newAmt) : 0;
+    applyTxDelta(tx.shiftId, newInc - oldInc, newOrd - oldOrd, newFare - oldFare);
+    tx.type = newType;
+    tx.amount = r2(newAmt);
+    tx.category = ($('#edTxCat') || {}).value || tx.category;
+    tx.title = (($('#edTxTitle') || {}).value || '').trim();
+    tx.zone = (($('#edTxZone') || {}).value || '').trim() || tx.zone;
+    tx.note = (($('#edTxNote') || {}).value || '').trim();
+    ui.txEdit = false; save(); render(); toast('✅ 已更新紀錄並重算淨額與時薪');
+  },
+  delTx: () => {
+    const tx = S.ledger.find(x => x.id === ui.txModal); if (!tx) return;
+    if (!ui.txDelConfirm) { ui.txDelConfirm = true; renderModal(); toast('⚠️ 再按一次確定刪除此紀錄', 4000); return; }
+    applyTxDelta(tx.shiftId, tx.type === 'income' ? -tx.amount : 0, tx.type === 'income' ? -1 : 0, tx.type === 'expense' ? -tx.amount : 0);
+    S.ledger = S.ledger.filter(x => x.id !== tx.id);
+    ui.txModal = null; ui.txEdit = false; ui.txDelConfirm = false;
+    save(); render(); toast('🗑 已刪除紀錄並重算淨額與時薪');
+  },
+  undoOrder: () => { if (S.session && S.session.orders > 0) { S.session.orders--; save(); render(); } },
+  addFare: el => { if (S.session) { S.session.fare = r2(S.session.fare + +el.dataset.v); save(); render(); } },
   endShift: () => {
     const s = S.session, ms = Date.now() - s.start;
     if (!confirm(`確定收工？\n時間 ${fmtDur(ms)}\n淨收入 ${money(s.income - s.fare)}`)) return;
-    S.history.push({ id: uid(), ...s, end: Date.now(), ms });
+    S.history.push({ ...s, id: s.id || uid(), end: Date.now(), ms });
     S.session = null; save(); render(); toast('✅ 已記錄今更');
   },
   delHistory: el => { if (confirm('刪除此記錄？')) { S.history = S.history.filter(r => r.id !== el.dataset.id); save(); render(); } },
