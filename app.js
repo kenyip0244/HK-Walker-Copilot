@@ -72,7 +72,17 @@ function sanitize(s) {
   if (!s.platforms.includes(s.cod.platform)) s.cod.platform = s.platforms[0];
   return s;
 }
-const save = () => localStorage.setItem(KEY, JSON.stringify(S));
+function save() {
+  try {
+    localStorage.setItem(KEY, JSON.stringify(S));
+  } catch (_) {
+    // 若地圖或站點快取佔滿配額，自動清理快取後重試，絕不阻塞開工／記帳
+    try {
+      ['hkwc.cache', 'hkwc.kmbStops.v1', 'hkwc.ctbStops.v1', 'hkwc.nlbStops.v1', 'hkwc.gmbStops.v1'].forEach(k => localStorage.removeItem(k));
+      localStorage.setItem(KEY, JSON.stringify(S));
+    } catch (e2) { /* 無痕模式或配額極低時仍保持記憶體狀態正常運作 */ }
+  }
+}
 
 /* ---------- theme ---------- */
 const _mqLight = window.matchMedia ? window.matchMedia('(prefers-color-scheme: light)') : null;
@@ -750,15 +760,18 @@ function viewEarn() {
       <div class="lbl mb-2">地區</div>
       <div class="flex flex-wrap gap-2 mb-3">${S.districts.map(x => `<button class="chip ${S.pick.district === x ? 'on' : ''}" data-act="pickDistrict" data-v="${esc(x)}">${esc(x)}</button>`).join('')}
         <button class="chip" data-act="addDistrict">＋自訂</button></div>
-      <button class="btn btn-primary w-full text-xl" style="min-height:64px" data-act="startShift">▶ 開始開工</button>
+      <button id="btnStartShift" type="button" class="btn btn-primary w-full text-xl" style="min-height:64px" data-act="startShift"><span style="pointer-events:none">▶ 開始開工</span></button>
     </section>`;
     h += ledgerSummaryHtml() + quickEntryPanelHtml();
   } else {
-    h += `<section class="card mb-3" style="border-color:${PCOLOR[s.platform]}">
-      <div class="flex justify-between items-center"><div>${pdot(s.platform)} <b>${esc(s.platform)}</b> · ${esc(s.district)}</div><div class="lbl">開工 ${new Date(s.start).toLocaleTimeString('zh-HK', { hour: '2-digit', minute: '2-digit' })}</div></div>
+    h += `<section class="card mb-3" style="border:2px solid ${PCOLOR[s.platform] || '#22c55e'}">
+      <div class="flex justify-between items-center mb-1">
+        <div class="flex items-center gap-1.5"><span class="inline-block w-2.5 h-2.5 rounded-full bg-green-400 animate-pulse"></span><b class="text-green-400">開工中</b> · ${pdot(s.platform)} <b>${esc(s.platform)}</b> · ${esc(s.district)}</div>
+        <div class="lbl">開工 ${new Date(s.start).toLocaleTimeString('zh-HK', { hour: '2-digit', minute: '2-digit' })}</div>
+      </div>
       <div class="big text-center text-5xl my-2 text-green-400" id="liveTime">00:00:00</div>
-      <div class="text-center lbl">扣除交通／雜項後 真實淨時薪</div>
-      <div class="big text-center text-4xl" id="liveNet">--</div>
+      <div class="text-center lbl">扣除交通／雜項後 真實平均時薪</div>
+      <div class="big text-center text-4xl" id="liveNet">HK$0/hr</div>
       <div class="grid grid-cols-3 gap-2 mt-3 text-center">
         <div class="rounded-xl bg-neutral-900 p-2 border border-neutral-800"><div class="lbl">總單費</div><div class="big text-green-400" id="liveIncome">+${money(s.income)}</div></div>
         <div class="rounded-xl bg-neutral-900 p-2 border border-neutral-800"><div class="lbl">− 總扣數</div><div class="big text-red-400" id="liveFare">-${money(s.fare)}</div></div>
@@ -769,6 +782,7 @@ function viewEarn() {
         <div><div class="lbl">單/小時</div><div class="big" id="liveOrdHr">--</div></div>
         <div><div class="lbl">平均每單淨賺</div><div class="big" id="livePer">--</div></div>
       </div>
+      <button id="btnEndShift" type="button" class="btn btn-danger w-full text-lg mt-3" style="min-height:56px" data-act="endShift"><span style="pointer-events:none">${ui.confirmEndShift ? '⚠️ 再按一次確定結束開工（收工結算）' : '⏹ 結束開工（收工結算）'}</span></button>
     </section>`;
     h += quickEntryPanelHtml();
     h += `<section class="card mb-3">
@@ -779,9 +793,8 @@ function viewEarn() {
           <div><div class="lbl mb-1">總扣數 HK$</div><input class="inp" type="number" inputmode="decimal" data-field="fare" value="${s.fare || ''}" placeholder="0"></div>
         </div>
       </details>
-      <div class="grid grid-cols-2 gap-2 mt-3">
-        <button class="btn btn-sm" data-act="undoOrder">－1 單</button>
-        <button class="btn btn-danger" data-act="endShift">⏹ 結束收工</button>
+      <div class="grid grid-cols-1 gap-2 mt-3">
+        <button type="button" class="btn btn-sm" data-act="undoOrder">－1 單</button>
       </div>
     </section>`;
   }
@@ -850,16 +863,17 @@ function historyHtml() {
 }
 function updateLive() {
   const s = S.session; if (!s) return;
-  const ms = Date.now() - s.start, c = calc(s.income, s.orders, s.fare, ms);
+  const ms = Math.max(0, Date.now() - s.start), c = calc(s.income, s.orders, s.fare, Math.max(ms, 1000));
   const set = (id, v) => { const e = document.getElementById(id); if (e) e.textContent = v; };
   set('liveTime', fmtDur(ms)); set('liveTime2', fmtDur(ms));
-  const netTxt = ms < 60000 ? '--' : money(c.netHr) + '/h';
+  const hasVal = s.income > 0 || s.fare > 0;
+  const netTxt = (!hasVal && ms < 60000) ? 'HK$0/hr' : money(c.netHr) + '/hr';
   set('liveNet', netTxt); set('liveNet2', netTxt);
   set('liveIncome', '+' + money(s.income));
   set('liveFare', '-' + money(s.fare));
   set('liveGross', money(c.net));
   set('liveOrders', s.orders);
-  set('liveOrdHr', ms < 60000 ? '--' : r2(c.ordHr));
+  set('liveOrdHr', ms < 60000 ? (s.orders ? r2(c.ordHr) : '--') : r2(c.ordHr));
   set('livePer', s.orders ? money(c.perOrder) : '--');
   const el = document.getElementById('liveNet'); if (el) el.className = 'big text-center text-4xl ' + (c.netHr < 0 ? 'text-red-400' : '');
   const gEl = document.getElementById('liveGross'); if (gEl) gEl.className = 'big ' + (c.net < 0 ? 'text-red-400' : 'text-green-400');
@@ -1239,8 +1253,27 @@ const A = {
     save(); render(); toast('已移除地區：' + name);
   },
   startShift: () => {
-    S.session = { id: uid(), start: Date.now(), platform: S.pick.platform, district: S.pick.district, income: 0, orders: 0, fare: 0 };
-    save(); render();
+    try {
+      const sess = {
+        id: uid(), start: Date.now(), platform: S.pick.platform || S.platforms[0] || 'foodpanda',
+        district: S.pick.district || S.districts[0] || '荃灣', income: 0, orders: 0, fare: 0,
+        startLat: ui.pos ? +ui.pos.lat.toFixed(5) : null, startLng: ui.pos ? +ui.pos.lng.toFixed(5) : null
+      };
+      S.session = sess;
+      ui.confirmEndShift = false;
+      save(); render(); updateLive();
+      toast(`🟢 已開始開工（${sess.platform} · ${sess.district}）`);
+      // 非同步背景獲取 GPS（3000ms 超時），絕不阻塞開工計時
+      if (sess.startLat == null) {
+        trySilentGps().then(p => {
+          if (p && S.session && S.session.id === sess.id) {
+            S.session.startLat = +p.lat.toFixed(5);
+            S.session.startLng = +p.lng.toFixed(5);
+            save();
+          }
+        }).catch(() => { });
+      }
+    } catch (err) { toast('❌ 開始開工失敗：' + errMsg(err)); }
   },
   setEarnMode: el => { ui.earnMode = el.dataset.v === 'expense' ? 'expense' : 'income'; keepScrollRender(); },
   pickExpCat: el => { ui.expCat = el.dataset.v; keepScrollRender(); },
@@ -1318,10 +1351,16 @@ const A = {
   undoOrder: () => { if (S.session && S.session.orders > 0) { S.session.orders--; save(); render(); } },
   addFare: el => { if (S.session) { S.session.fare = r2(S.session.fare + +el.dataset.v); save(); render(); } },
   endShift: () => {
-    const s = S.session, ms = Date.now() - s.start;
-    if (!confirm(`確定收工？\n時間 ${fmtDur(ms)}\n淨收入 ${money(s.income - s.fare)}`)) return;
+    const s = S.session; if (!s) return;
+    const ms = Math.max(0, Date.now() - s.start);
+    if (!ui.confirmEndShift) {
+      ui.confirmEndShift = true; render();
+      toast(`⚠️ 再按一次紅色按鈕即收工結算（時間 ${fmtDur(ms)} · 淨額 ${money(s.income - s.fare)}）`, 5000);
+      return;
+    }
     S.history.push({ ...s, id: s.id || uid(), end: Date.now(), ms });
-    S.session = null; save(); render(); toast('✅ 已記錄今更');
+    S.session = null; ui.confirmEndShift = false; save(); render();
+    toast(`✅ 已收工結算！淨賺 ${money(s.income - s.fare)}`);
   },
   delHistory: el => { if (confirm('刪除此記錄？')) { S.history = S.history.filter(r => r.id !== el.dataset.id); save(); render(); } },
   /* MAP actions */
