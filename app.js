@@ -782,6 +782,11 @@ function viewEarn() {
         <div><div class="lbl">單/小時</div><div class="big" id="liveOrdHr">--</div></div>
         <div><div class="lbl">平均每單淨賺</div><div class="big" id="livePer">--</div></div>
       </div>
+      <details class="mt-3"><summary class="btn btn-sm w-full">⏱️ 補填／修改開工時間</summary>
+        <div class="mt-2"><div class="lbl mb-1">開工日期與時間（即時重算經過時間與時薪）</div>
+          <input id="editShiftStart" type="datetime-local" class="inp text-sm" data-shift-start="1" value="${toLocalInputVal(new Date(s.start))}">
+        </div>
+      </details>
       <button id="btnEndShift" type="button" class="btn btn-danger w-full text-lg mt-3" style="min-height:56px" data-act="endShift"><span style="pointer-events:none">${ui.confirmEndShift ? '⚠️ 再按一次確定結束開工（收工結算）' : '⏹ 結束開工（收工結算）'}</span></button>
     </section>`;
     h += quickEntryPanelHtml();
@@ -1162,12 +1167,14 @@ function renderTxModal(tx) {
 /* ================= Modal (settings) ================= */
 function renderModal() {
   const m = $('#modal');
+  if (!m) return;
   if (ui.txModal) {
     const tx = S.ledger.find(x => x.id === ui.txModal);
-    if (tx) { m.innerHTML = renderTxModal(tx); return; }
+    if (tx) { m.style.display = 'block'; m.style.pointerEvents = 'auto'; m.innerHTML = renderTxModal(tx); return; }
     ui.txModal = null; ui.txEdit = false; ui.txDelConfirm = false;
   }
-  if (!ui.modal) { m.innerHTML = ''; return; }
+  if (!ui.modal) { m.innerHTML = ''; m.style.display = 'none'; m.style.pointerEvents = 'none'; return; }
+  m.style.display = 'block'; m.style.pointerEvents = 'auto';
   m.innerHTML = `<div class="fixed inset-0 z-50 flex items-end justify-center">
     <div class="fixed inset-0 z-40 bg-black/80" data-act="closeModal" aria-label="關閉設定遮罩"></div>
     <div class="modal-sheet relative z-50 w-full max-w-xl bg-neutral-900 border-t border-neutral-700 rounded-t-3xl p-4 max-h-[88vh] overflow-y-auto">
@@ -1524,48 +1531,62 @@ const A = {
 };
 function keepScrollRender() { const y = window.scrollY; render(); window.scrollTo(0, y); }
 
-document.addEventListener('click', e => {
-  const tgt = e.target instanceof Element ? e.target : (e.target && e.target.parentElement);
-  const el = tgt && tgt.closest('[data-act]');
-  if (!el || el.disabled) return;
-  const f = A[el.dataset.act]; if (f) f(el);
-});
-document.addEventListener('input', e => {
-  const t = e.target;
-  if (t.dataset.field && S.session) { S.session[t.dataset.field] = parseFloat(t.value) || 0; save(); updateLive(); }
-});
-document.addEventListener('change', e => {
-  const t = e.target;
-  if (t.dataset.nav === 'area') { S.pick.navArea = t.value; save(); render(); return; }
-  if (t.dataset.wg) {
-    const k = t.dataset.wg;
-    if (k === 'batch') {
-      const b = FP_BATCHES.find(x => x.id === t.value);
-      S.weeklyGrab.batch = b ? b.id : 'custom';
-      if (b && b.day != null && b.time) { S.weeklyGrab.day = b.day; S.weeklyGrab.time = b.time; }
-      save(); render(); toast(b && b.time ? `✅ 已套用 ${b.label}` : '⚙️ 已切換至自訂搶更時間'); return;
-    }
-    if (k === 'day') { S.weeklyGrab.day = parseInt(t.value, 10) || 0; S.weeklyGrab.batch = 'custom'; }
-    else if (k === 'time' && t.value) { S.weeklyGrab.time = t.value; S.weeklyGrab.batch = 'custom'; }
-    else if (k === 'remindMin') S.weeklyGrab.remindMin = Math.max(0, parseInt(t.value, 10) || 0);
-    save(); render(); toast('✅ 已更新每週固定搶更設定'); return;
-  }
-  if (t.dataset.limit) { const v = parseFloat(t.value); if (v > 0) { S.cod.limits[t.dataset.limit] = v; save(); toast('已更新上限'); } }
-});
-$('#importFile').addEventListener('change', e => {
-  const f = e.target.files[0]; if (!f) return;
-  const rd = new FileReader();
-  rd.onload = () => {
+function bindEvents() {
+  const root = document.body || document;
+  root.addEventListener('click', e => {
     try {
-      const j = JSON.parse(rd.result), d = j.data || j;
-      if (typeof d !== 'object' || !('history' in d || 'shifts' in d || 'cod' in d)) throw 0;
-      if (!confirm('匯入會覆蓋現有資料，確定？')) return;
-      S = sanitize(merge(defaults(), d)); save(); ui.modal = false; applyTheme(true); render(); toast('✅ 匯入成功');
-    } catch (_) { toast('❌ 檔案格式不正確'); }
-    e.target.value = '';
-  };
-  rd.readAsText(f);
-});
+      const tgt = e.target instanceof Element ? e.target : (e.target && e.target.parentElement);
+      const el = tgt && tgt.closest('[data-act]');
+      if (!el || el.disabled) return;
+      const f = A[el.dataset.act]; if (f) f(el);
+    } catch (err) { toast('❌ 操作錯誤：' + errMsg(err)); }
+  });
+  root.addEventListener('input', e => {
+    const t = e.target;
+    if (t && t.dataset && t.dataset.field && S.session) { S.session[t.dataset.field] = parseFloat(t.value) || 0; save(); updateLive(); }
+  });
+  root.addEventListener('change', e => {
+    const t = e.target; if (!t || !t.dataset) return;
+    if (t.dataset.shiftStart && S.session && t.value) {
+      const ts = new Date(t.value).getTime();
+      if (!isNaN(ts) && ts <= Date.now() + 60000) {
+        S.session.start = ts; save(); render(); updateLive();
+        toast('✅ 已更新開工時間：' + fmtDateTime(ts));
+      } else { toast('⚠️ 開工時間不能晚於現在'); }
+      return;
+    }
+    if (t.dataset.nav === 'area') { S.pick.navArea = t.value; save(); render(); return; }
+    if (t.dataset.wg) {
+      const k = t.dataset.wg;
+      if (k === 'batch') {
+        const b = FP_BATCHES.find(x => x.id === t.value);
+        S.weeklyGrab.batch = b ? b.id : 'custom';
+        if (b && b.day != null && b.time) { S.weeklyGrab.day = b.day; S.weeklyGrab.time = b.time; }
+        save(); render(); toast(b && b.time ? `✅ 已套用 ${b.label}` : '⚙️ 已切換至自訂搶更時間'); return;
+      }
+      if (k === 'day') { S.weeklyGrab.day = parseInt(t.value, 10) || 0; S.weeklyGrab.batch = 'custom'; }
+      else if (k === 'time' && t.value) { S.weeklyGrab.time = t.value; S.weeklyGrab.batch = 'custom'; }
+      else if (k === 'remindMin') S.weeklyGrab.remindMin = Math.max(0, parseInt(t.value, 10) || 0);
+      save(); render(); toast('✅ 已更新每週固定搶更設定'); return;
+    }
+    if (t.dataset.limit) { const v = parseFloat(t.value); if (v > 0) { S.cod.limits[t.dataset.limit] = v; save(); toast('已更新上限'); } }
+  });
+  const imp = $('#importFile');
+  if (imp) imp.addEventListener('change', e => {
+    const f = e.target.files[0]; if (!f) return;
+    const rd = new FileReader();
+    rd.onload = () => {
+      try {
+        const j = JSON.parse(rd.result), d = j.data || j;
+        if (typeof d !== 'object' || !('history' in d || 'shifts' in d || 'cod' in d)) throw 0;
+        if (!confirm('匯入會覆蓋現有資料，確定？')) return;
+        S = sanitize(merge(defaults(), d)); save(); ui.modal = false; applyTheme(true); render(); toast('✅ 匯入成功');
+      } catch (_) { toast('❌ 檔案格式不正確'); }
+      e.target.value = '';
+    };
+    rd.readAsText(f);
+  });
+}
 
 /* ================= 3D 微導航地圖 (MapLibre GL JS 4.7.1 + 3D 地形/建築 + 4 步兵圖層 + ALS/Nominatim + Open-Meteo) ================= */
 const MAPK = 'hkwc.cache'; // 地圖快取獨立存放（不計入 JSON 備份）
@@ -2575,10 +2596,24 @@ document.addEventListener('keydown', e => {
 });
 
 /* ---------- boot ---------- */
-applyTheme(false);
-render();
-setInterval(() => { updateLive(); updateCountdowns(); }, 1000);
-setInterval(checkAlarms, 10000);
-document.addEventListener('visibilitychange', () => { if (!document.hidden) { checkAlarms(); updateLive(); } });
-checkAlarms();
-if ('serviceWorker' in navigator) window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => { }));
+const APP_CACHE_VER = 'hkwc-v6-5';
+function bootApp() {
+  if (ui._booted) return;
+  ui._booted = true;
+  bindEvents();
+  applyTheme(false);
+  render();
+  setInterval(() => { updateLive(); updateCountdowns(); }, 1000);
+  setInterval(checkAlarms, 10000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) { checkAlarms(); updateLive(); } });
+  checkAlarms();
+  // 自動清理所有舊版 Cache Storage，避免手機 Brave 殘留舊版 JS
+  if ('caches' in window) {
+    caches.keys().then(ks => Promise.all(ks.filter(k => k !== APP_CACHE_VER).map(k => caches.delete(k)))).catch(() => { });
+  }
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.register('sw.js').then(reg => reg.update().catch(() => { })).catch(() => { });
+  }
+}
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', bootApp);
+else bootApp();
